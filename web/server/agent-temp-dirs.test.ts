@@ -1,43 +1,41 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  cleanupAgentTempDirs,
   isAgentTempDirName,
   listProcesses,
+  runAgentTempDirSweep,
+  startAgentTempDirSweeper,
+  stopAgentTempDirSweeper,
+  sweepAgentTempDirs,
   type ProcessRef,
   type SessionRef,
 } from "./agent-temp-dirs.js";
 
-// These tests use a private temp root so they never touch real agent dirs.
-// Every directory is back-dated past the grace period unless a test is about
-// the grace period itself.
+// These tests use a private tmp root so they never touch real agent dirs.
+// ctime cannot be back-dated, so "now" is evaluated past the grace period
+// unless a test is about the grace period itself.
 
 const HOUR = 60 * 60 * 1000;
 let root: string;
 
-/** Create an agent temp dir under the test root, aged `ageMs` (default 2h). */
-function makeDir(name: string, ageMs = 2 * HOUR): string {
+/** Create an agent-style temp dir (with some content) under the test root. */
+function makeDir(name: string): string {
   const dir = join(root, name);
-  mkdirSync(dir);
-  writeFileSync(join(dir, "work.txt"), "x");
-  const t = (Date.now() - ageMs) / 1000;
-  utimesSync(dir, t, t);
+  mkdirSync(join(dir, "repo"), { recursive: true });
+  writeFileSync(join(dir, "repo", "work.txt"), "x");
   return dir;
 }
 
-/** Run cleanup for agent "alpha" with no sessions/processes unless given. */
-function run(opts: { sessions?: SessionRef[]; processes?: ProcessRef[] | null; agentId?: string } = {}) {
-  return cleanupAgentTempDirs({
-    agentId: opts.agentId ?? "alpha",
+/** Sweep the test root with no sessions/processes unless given. */
+function sweep(opts: { sessions?: SessionRef[]; processes?: ProcessRef[] | null } = {}) {
+  return sweepAgentTempDirs({
     sessions: opts.sessions ?? [],
     processes: opts.processes === undefined ? [] : opts.processes,
     tmpRoot: root,
-    // ctime cannot be back-dated, so evaluate "now" just over 1h in the
-    // future: every dir created by the test counts as past the grace period.
-    now: Date.now() + HOUR + 60_000,
     minAgeMs: HOUR,
+    now: Date.now() + HOUR + 60_000,
   });
 }
 
@@ -46,116 +44,102 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  stopAgentTempDirSweeper();
+  vi.useRealTimers();
   rmSync(root, { recursive: true, force: true });
 });
 
 describe("isAgentTempDirName", () => {
-  it("matches only this agent's exact mkdtemp pattern", () => {
-    expect(isAgentTempDirName("companion-agent-alpha-Ab12Cd", "alpha")).toBe(true);
-    // Another agent whose id starts with ours must not be matched.
-    expect(isAgentTempDirName("companion-agent-alpha-beta-Ab12Cd", "alpha")).toBe(false);
+  it("matches only the executor's mkdtemp pattern", () => {
+    expect(isAgentTempDirName("companion-agent-alpha-Ab12Cd")).toBe(true);
+    expect(isAgentTempDirName("companion-agent-alpha-beta-Ab12Cd")).toBe(true);
     // Wrong suffix length / characters, or unrelated names.
-    expect(isAgentTempDirName("companion-agent-alpha-Ab12C", "alpha")).toBe(false);
-    expect(isAgentTempDirName("companion-agent-alpha-Ab12C/", "alpha")).toBe(false);
-    expect(isAgentTempDirName("companion-agent-other-Ab12Cd", "alpha")).toBe(false);
+    expect(isAgentTempDirName("companion-agent-alpha-Ab12C")).toBe(false);
+    expect(isAgentTempDirName("companion-agent-Ab12Cd")).toBe(false);
+    expect(isAgentTempDirName("companion-other-alpha-Ab12Cd")).toBe(false);
   });
 });
 
-describe("cleanupAgentTempDirs", () => {
-  it("removes unused old dirs of this agent only", async () => {
-    const mine = makeDir("companion-agent-alpha-aaaaaa");
-    const other = makeDir("companion-agent-alpha-beta-bbbbbb");
+describe("sweepAgentTempDirs", () => {
+  it("removes unused old agent dirs of any agent (incl. deleted ones) and nothing else", async () => {
+    const a = makeDir("companion-agent-alpha-aaaaaa");
+    const b = makeDir("companion-agent-deleted-agent-bbbbbb");
     const unrelated = makeDir("something-else");
 
-    const result = run();
-    // Removal runs in the background; the dir is only scheduled at first.
-    expect(result.removed).toEqual([mine]);
+    const result = sweep();
+    // Deletion runs in the background; dirs are only scheduled at first.
+    expect(result.removed.sort()).toEqual([a, b].sort());
     await result.done;
-    expect(existsSync(mine)).toBe(false);
-    expect(existsSync(other)).toBe(true);
+
+    expect(existsSync(a)).toBe(false);
+    expect(existsSync(b)).toBe(false);
     expect(existsSync(unrelated)).toBe(true);
   });
 
   it("keeps a dir used by a non-archived session, even if its process exited", () => {
     // Exited-but-not-archived sessions can still be resumed in their cwd.
     const dir = makeDir("companion-agent-alpha-aaaaaa");
-    const result = run({ sessions: [{ cwd: dir, state: "exited", archived: false }] });
+    const result = sweep({ sessions: [{ cwd: dir, state: "exited", archived: false }] });
     expect(result.kept).toEqual([{ path: dir, reason: "session" }]);
-    expect(existsSync(dir)).toBe(true);
+    expect(result.removed).toEqual([]);
   });
 
   it("keeps a dir whose session is archived but still running", () => {
     const dir = makeDir("companion-agent-alpha-aaaaaa");
-    run({ sessions: [{ cwd: dir, state: "running", archived: true }] });
-    expect(existsSync(dir)).toBe(true);
+    expect(sweep({ sessions: [{ cwd: dir, state: "running", archived: true }] }).removed).toEqual([]);
   });
 
   it("keeps a dir when another session works in a subfolder of it", () => {
-    // e.g. a session spawned by the agent run with cwd inside its temp dir.
+    // e.g. a session the agent run spawned with its cwd inside the temp dir.
     const dir = makeDir("companion-agent-alpha-aaaaaa");
-    run({ sessions: [{ cwd: join(dir, "repo", "pkg"), state: "connected" }] });
-    expect(existsSync(dir)).toBe(true);
-  });
-
-  it("is not fooled by a session in a sibling dir sharing the name prefix", async () => {
-    const dir = makeDir("companion-agent-alpha-aaaaaa");
-    await run({ sessions: [{ cwd: dir + "x", state: "connected" }] }).done;
-    expect(existsSync(dir)).toBe(false);
+    expect(sweep({ sessions: [{ cwd: join(dir, "repo", "pkg"), state: "connected" }] }).removed).toEqual([]);
   });
 
   it("removes a dir whose only session is archived and exited", () => {
     const dir = makeDir("companion-agent-alpha-aaaaaa");
-    const result = run({ sessions: [{ cwd: dir, state: "exited", archived: true }] });
+    expect(sweep({ sessions: [{ cwd: dir, state: "exited", archived: true }] }).removed).toEqual([dir]);
+  });
+
+  it("is not fooled by a session or process in a sibling dir sharing the name prefix", () => {
+    // "<dir>x" is a different directory and must not protect <dir>.
+    const dir = makeDir("companion-agent-alpha-aaaaaa");
+    const result = sweep({
+      sessions: [{ cwd: dir + "x", state: "connected" }],
+      processes: [{ cwd: dir + "x", args: [dir + "x/run.sh"] }],
+    });
     expect(result.removed).toEqual([dir]);
   });
 
   it("keeps a dir that a running process (e.g. a subagent or background shell) has as cwd", () => {
     // Processes spawned by the CLI can outlive it and are not Companion sessions.
     const dir = makeDir("companion-agent-alpha-aaaaaa");
-    const result = run({ processes: [{ cwd: join(dir, "src"), args: ["node", "server.js"] }] });
+    const result = sweep({ processes: [{ cwd: join(dir, "repo"), args: ["node", "server.js"] }] });
     expect(result.kept).toEqual([{ path: dir, reason: "process" }]);
   });
 
   it("keeps a dir referenced on a running process's command line", () => {
     const dir = makeDir("companion-agent-alpha-aaaaaa");
-    run({ processes: [{ cwd: "/", args: ["python3", join(dir, "job.py")] }] });
-    expect(existsSync(dir)).toBe(true);
-  });
-
-  it("is not fooled by processes in a sibling dir sharing the name prefix", async () => {
-    const dir = makeDir("companion-agent-alpha-aaaaaa");
-    await run({ processes: [{ cwd: dir + "x", args: [dir + "x/run.sh"] }] }).done;
-    expect(existsSync(dir)).toBe(false);
+    expect(sweep({ processes: [{ cwd: "/", args: ["python3", join(dir, "job.py")] }] }).removed).toEqual([]);
+    expect(sweep({ processes: [{ cwd: "/", args: ["ls", dir] }] }).removed).toEqual([]);
   });
 
   it("keeps recently touched dirs (grace period)", () => {
     const dir = makeDir("companion-agent-alpha-aaaaaa");
-    const result = cleanupAgentTempDirs({
-      agentId: "alpha",
-      sessions: [],
-      processes: [],
-      tmpRoot: root,
-      minAgeMs: HOUR,
-    });
+    const result = sweepAgentTempDirs({ sessions: [], processes: [], tmpRoot: root });
     expect(result.kept).toEqual([{ path: dir, reason: "recent" }]);
-    expect(existsSync(dir)).toBe(true);
   });
 
   it("never follows symlinks matching the pattern", async () => {
     const target = makeDir("precious");
     symlinkSync(target, join(root, "companion-agent-alpha-llllll"));
-    await run().done;
-    expect(existsSync(join(target, "work.txt"))).toBe(true);
-    expect(existsSync(join(root, "companion-agent-alpha-llllll"))).toBe(true);
+    const result = sweep();
+    await result.done;
+    expect(result.removed).toEqual([]);
+    expect(existsSync(join(target, "repo", "work.txt"))).toBe(true);
   });
 
   it("returns an empty result when the tmp root does not exist", () => {
-    const result = cleanupAgentTempDirs({
-      agentId: "alpha",
-      sessions: [],
-      processes: [],
-      tmpRoot: join(root, "missing"),
-    });
+    const result = sweepAgentTempDirs({ sessions: [], processes: [], tmpRoot: join(root, "missing") });
     expect(result.removed).toEqual([]);
     expect(result.kept).toEqual([]);
   });
@@ -167,12 +151,7 @@ describe("cleanupAgentTempDirs", () => {
     const prev = process.cwd();
     process.chdir(dir);
     try {
-      const result = cleanupAgentTempDirs({
-        agentId: "alpha",
-        sessions: [],
-        tmpRoot: root,
-        now: Date.now() + 2 * HOUR,
-      });
+      const result = sweepAgentTempDirs({ sessions: [], tmpRoot: root, minAgeMs: HOUR, now: Date.now() + 2 * HOUR });
       expect(result.kept).toEqual([{ path: dir, reason: "process" }]);
     } finally {
       process.chdir(prev);
@@ -183,5 +162,38 @@ describe("cleanupAgentTempDirs", () => {
 describe("listProcesses", () => {
   it("returns null when /proc is unavailable", () => {
     expect(listProcesses(join(root, "no-proc"))).toBeNull();
+  });
+});
+
+describe("runAgentTempDirSweep", () => {
+  it("never throws, even if listing sessions fails", async () => {
+    // Housekeeping must never take the server down.
+    const result = await runAgentTempDirSweep(() => {
+      throw new Error("boom");
+    }, root);
+    expect(result).toBeNull();
+  });
+});
+
+describe("startAgentTempDirSweeper", () => {
+  it("does not sweep at startup itself, only after the startup delay", async () => {
+    // The sweep must stay off the startup / session-start path.
+    vi.useFakeTimers();
+    const listSessions = vi.fn(() => []);
+    // Always point at the private root: a real sweep of /tmp must never run in tests.
+    startAgentTempDirSweeper(listSessions, root);
+    expect(listSessions).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(15 * 60_000);
+    expect(listSessions).toHaveBeenCalledTimes(1);
+  });
+
+  it("stop cancels the pending startup sweep", async () => {
+    vi.useFakeTimers();
+    const listSessions = vi.fn(() => []);
+    const stop = startAgentTempDirSweeper(listSessions, root);
+    stop();
+    await vi.advanceTimersByTimeAsync(20 * 60_000);
+    expect(listSessions).not.toHaveBeenCalled();
   });
 });

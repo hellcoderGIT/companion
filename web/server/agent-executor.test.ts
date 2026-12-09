@@ -79,13 +79,6 @@ vi.mock("node:fs", async (importOriginal) => {
   };
 });
 
-// Mock the temp-dir sweep: it touches the real filesystem and /proc and has
-// its own test file (agent-temp-dirs.test.ts). Here we only check wiring.
-const mockCleanupAgentTempDirs = vi.hoisted(() =>
-  vi.fn(() => ({ removed: [] as string[], kept: [] as { path: string; reason: string }[], done: Promise.resolve() })),
-);
-vi.mock("./agent-temp-dirs.js", () => ({ cleanupAgentTempDirs: mockCleanupAgentTempDirs }));
-
 // ─── Import the class under test (after mocks are set up) ───────────────────
 
 import { AgentExecutor } from "./agent-executor.js";
@@ -123,7 +116,6 @@ function makeMockLauncher() {
       createdAt: Date.now(),
     })),
     isAlive: vi.fn<(id: string) => boolean>().mockReturnValue(false),
-    listSessions: vi.fn<() => SdkSessionInfo[]>().mockReturnValue([]),
     getSession: vi.fn<(id: string) => SdkSessionInfo | undefined>().mockReturnValue({
       sessionId: "session-123",
       state: "connected",
@@ -654,48 +646,6 @@ describe("AgentExecutor", () => {
         expect.objectContaining({
           cwd: "/tmp/companion-agent-test-abc123",
         }),
-      );
-    });
-
-    it("sweeps the agent's old temp dirs before creating a new one, passing all known sessions", async () => {
-      // The sweep must see every session the launcher knows (incl. archived
-      // ones) so it can keep dirs that sessions still use.
-      const { mkdtempSync } = await import("node:fs");
-      const sessions = [{ sessionId: "s-old", state: "connected", cwd: "/tmp/companion-agent-temp-cwd-agent-aaaaaa", createdAt: 1 }] as SdkSessionInfo[];
-      launcher.listSessions.mockReturnValue(sessions);
-      mockAgentStore.getAgent.mockReturnValue(makeAgent({ id: "temp-cwd-agent", cwd: "temp" }));
-      mockCleanupAgentTempDirs.mockClear();
-
-      await executor.executeAgent("temp-cwd-agent");
-
-      expect(mockCleanupAgentTempDirs).toHaveBeenCalledWith({ agentId: "temp-cwd-agent", sessions });
-      // Cleanup happens before the new dir exists, so it can never target it.
-      expect(mockCleanupAgentTempDirs.mock.invocationCallOrder[0]).toBeLessThan(
-        vi.mocked(mkdtempSync).mock.invocationCallOrder.at(-1)!,
-      );
-    });
-
-    it("does not sweep temp dirs for agents with a fixed cwd", async () => {
-      mockAgentStore.getAgent.mockReturnValue(makeAgent({ cwd: "/tmp/test-repo" }));
-      mockCleanupAgentTempDirs.mockClear();
-
-      await executor.executeAgent("test-agent");
-
-      expect(mockCleanupAgentTempDirs).not.toHaveBeenCalled();
-    });
-
-    it("still runs the agent when the sweep throws", async () => {
-      // Cleanup is best effort and must never block a run.
-      mockAgentStore.getAgent.mockReturnValue(makeAgent({ id: "temp-cwd-agent", cwd: "temp" }));
-      mockCleanupAgentTempDirs.mockImplementationOnce(() => {
-        throw new Error("EACCES");
-      });
-
-      const result = await executor.executeAgent("temp-cwd-agent");
-
-      expect(result).toBeDefined();
-      expect(launcher.launch).toHaveBeenCalledWith(
-        expect.objectContaining({ cwd: "/tmp/companion-agent-test-abc123" }),
       );
     });
 

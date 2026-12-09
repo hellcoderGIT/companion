@@ -19,6 +19,7 @@ import { SessionStore } from "./session-store.js";
 import { WorktreeTracker } from "./worktree-tracker.js";
 import { containerManager } from "./container-manager.js";
 import { startOrphanSweeper } from "./orphan-sweeper.js";
+import { startAgentTempDirSweeper } from "./agent-temp-dirs.js";
 import { join } from "node:path";
 import { COMPANION_HOME } from "./paths.js";
 import { TerminalManager } from "./terminal-manager.js";
@@ -117,6 +118,11 @@ orchestrator.initialize();
 // nothing holding the reference needed to clean them up they survive for the
 // life of the host, holding memory nobody can reclaim.
 startOrphanSweeper();
+
+// ── Remove leftover temp working dirs of agent runs: nightly + once after
+// startup. Deliberately not on the agent-run path; dirs any session or process
+// still uses are kept (see agent-temp-dirs.ts).
+startAgentTempDirSweeper(() => launcher.listSessions());
 
 // Stamp the running build into every log file. Log files span multiple builds
 // and carry no version marker, so a reader aggregating across them silently
