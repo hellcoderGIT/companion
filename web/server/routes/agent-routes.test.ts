@@ -91,6 +91,7 @@ function createMockExecutor() {
     getNextRunTime: vi.fn(() => null as Date | null),
     scheduleAgent: vi.fn(),
     stopAgent: vi.fn(),
+    cleanupTempDirs: vi.fn(() => ({ removed: [] as string[], kept: [] })),
     executeAgentManually: vi.fn(),
     getExecutions: vi.fn(() => []),
     listAllExecutions: vi.fn(() => ({ executions: [] as Record<string, unknown>[], total: 0 })),
@@ -344,6 +345,9 @@ describe("DELETE /api/agents/:id", () => {
     expect(json.ok).toBe(true);
     expect(executor.stopAgent).toHaveBeenCalledWith("test-agent");
     expect(agentStore.deleteAgent).toHaveBeenCalledWith("test-agent");
+    // A deleted agent never runs again, so its leftover temp dirs must be
+    // swept here (the per-run sweep would otherwise never reach them).
+    expect(executor.cleanupTempDirs).toHaveBeenCalledWith("test-agent");
   });
 
   it("returns 404 when agent does not exist", async () => {
@@ -352,6 +356,8 @@ describe("DELETE /api/agents/:id", () => {
     const res = await app.request("/api/agents/nonexistent", { method: "DELETE" });
 
     expect(res.status).toBe(404);
+    // Unknown agent: nothing to clean up.
+    expect(executor.cleanupTempDirs).not.toHaveBeenCalled();
     const json = await res.json();
     expect(json.error).toBe("Agent not found");
   });

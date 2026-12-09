@@ -9,6 +9,7 @@ import * as agentStore from "./agent-store.js";
 import * as envManager from "./env-manager.js";
 import * as sessionNames from "./session-names.js";
 import { ExecutionStore } from "./execution-store.js";
+import { cleanupAgentTempDirs, type CleanupResult } from "./agent-temp-dirs.js";
 
 /** Max consecutive failures before auto-disabling an agent */
 const MAX_CONSECUTIVE_FAILURES = 5;
@@ -186,6 +187,9 @@ export class AgentExecutor {
       // Resolve working directory
       let cwd = agent.cwd;
       if (cwd === "temp" || !cwd) {
+        // Each run gets a fresh dir; drop earlier runs' dirs that nothing uses
+        // any more (see agent-temp-dirs.ts for what counts as "in use").
+        this.cleanupTempDirs(agentId);
         cwd = mkdtempSync(join(tmpdir(), `companion-agent-${agent.id}-`));
       }
 
@@ -295,6 +299,23 @@ export class AgentExecutor {
     this.executeAgent(agentId, input, { force: true, triggerType: "manual" }).catch((err) => {
       console.error(`[agent-executor] Manual execution of agent "${agentId}" failed:`, err);
     });
+  }
+
+  /**
+   * Remove this agent's leftover temp working dirs that no session or process
+   * still uses. Never throws — cleanup must not block a run.
+   */
+  cleanupTempDirs(agentId: string): CleanupResult {
+    try {
+      const result = cleanupAgentTempDirs({ agentId, sessions: this.launcher.listSessions() });
+      if (result.removed.length > 0) {
+        console.log(`[agent-executor] Removed ${result.removed.length} old temp dir(s) of agent "${agentId}"`);
+      }
+      return result;
+    } catch (err) {
+      console.error(`[agent-executor] Temp dir cleanup for agent "${agentId}" failed:`, err);
+      return { removed: [], kept: [] };
+    }
   }
 
   /** Wait for CLI to be connected (poll up to timeout). */

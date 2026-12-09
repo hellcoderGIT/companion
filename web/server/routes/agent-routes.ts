@@ -293,6 +293,9 @@ export function registerAgentRoutes(
     agentExecutor?.stopAgent(id);
     const deleted = agentStore.deleteAgent(id);
     if (!deleted) return c.json({ error: "Agent not found" }, 404);
+    // No further runs will clean up after this agent, so do it now. Dirs a
+    // still-open session or process uses are kept.
+    agentExecutor?.cleanupTempDirs(id);
     return c.json({ ok: true });
   });
 
