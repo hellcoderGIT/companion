@@ -311,8 +311,11 @@ describe("stdoutFdOpen", () => {
   });
 
   it.runIf(isLinux)("returns false when the process closed its own stdout", async () => {
-    // exec 1>&- closes fd 1 in the shell itself, then keeps the process alive.
-    const child = spawn("/bin/bash", ["-c", "exec 1>&-; sleep 30"], { stdio: "ignore" });
+    // exec 1>&- closes fd 1 in the shell itself; the builtin `read` then keeps
+    // the process alive on the stdin pipe we hold open. Not `sleep`: uutils
+    // coreutils (Ubuntu 26.04+, now ubuntu-latest on CI) reopens a closed
+    // stdout as /dev/null, so the external binary would have fd 1 again.
+    const child = spawn("/bin/bash", ["-c", "exec 1>&-; read -r _"], { stdio: ["pipe", "ignore", "ignore"] });
     spawned.push(child);
     await new Promise((r) => setTimeout(r, 300));
     expect(stdoutFdOpen(child.pid)).toBe(false);
