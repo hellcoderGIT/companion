@@ -82,7 +82,7 @@ vi.mock("node:fs", async (importOriginal) => {
 // Mock the temp-dir sweep: it touches the real filesystem and /proc and has
 // its own test file (agent-temp-dirs.test.ts). Here we only check wiring.
 const mockCleanupAgentTempDirs = vi.hoisted(() =>
-  vi.fn(() => ({ removed: [] as string[], kept: [] as { path: string; reason: string }[] })),
+  vi.fn(() => ({ removed: [] as string[], kept: [] as { path: string; reason: string }[], done: Promise.resolve() })),
 );
 vi.mock("./agent-temp-dirs.js", () => ({ cleanupAgentTempDirs: mockCleanupAgentTempDirs }));
 

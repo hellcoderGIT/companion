@@ -14,8 +14,14 @@
  *   - it was modified recently (grace period against races).
  * Only directories matching this agent's exact mkdtemp pattern, owned by the
  * current user and not symlinks are considered.
+ *
+ * Cost: deciding is synchronous and cheap (one readdir of tmpdir + one lstat
+ * per matching dir; the /proc scan, ~4ms with ~400 processes, only happens if
+ * some dir survives the cheaper checks). The deletion itself runs async in
+ * the background so a large backlog never blocks the event loop or the run.
  */
-import { lstatSync, readdirSync, readFileSync, readlinkSync, rmSync } from "node:fs";
+import { lstatSync, readdirSync, readFileSync, readlinkSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 
@@ -36,13 +42,6 @@ export function agentTempDirPrefix(agentId: string): string {
 export function isAgentTempDirName(name: string, agentId: string): boolean {
   const prefix = agentTempDirPrefix(agentId);
   return name.startsWith(prefix) && MKDTEMP_SUFFIX.test(name.slice(prefix.length));
-}
-
-/** True if `path` equals `dir` or lies inside it. */
-export function isPathWithin(path: string, dir: string): boolean {
-  if (!path) return false;
-  const base = dir.endsWith(sep) ? dir.slice(0, -1) : dir;
-  return path === base || path.startsWith(base + sep);
 }
 
 export interface SessionRef {
@@ -87,8 +86,11 @@ export function listProcesses(procRoot = "/proc"): ProcessRef[] | null {
 export type KeepReason = "session" | "process" | "recent" | "not-owned" | "error";
 
 export interface CleanupResult {
+  /** Dirs scheduled for removal (deletion runs in the background). */
   removed: string[];
   kept: { path: string; reason: KeepReason }[];
+  /** Settles when the background deletions are done (never rejects). */
+  done: Promise<void>;
 }
 
 export interface CleanupOptions {
@@ -101,18 +103,26 @@ export interface CleanupOptions {
   now?: number;
 }
 
-function sessionUses(dir: string, sessions: SessionRef[]): boolean {
-  return sessions.some(
-    (s) => isPathWithin(s.cwd, dir) && (!s.archived || s.state !== "exited"),
-  );
-}
-
-function processUses(dir: string, processes: ProcessRef[]): boolean {
-  return processes.some(
-    (p) =>
-      (p.cwd !== undefined && isPathWithin(p.cwd, dir)) ||
-      p.args.some((a) => a === dir || a.includes(dir + sep)),
-  );
+/**
+ * Collect every agent temp dir (under `dirPrefix`, i.e.
+ * "<root>/companion-agent-<id>-") that any of `strings` (session cwds, process
+ * cwds, argv entries) points at or into. One pass over the inputs, so the cost
+ * does not grow with the number of dirs waiting for cleanup.
+ */
+function collectDirRefs(dirPrefix: string, strings: Iterable<string>): Set<string> {
+  const used = new Set<string>();
+  const dirLen = dirPrefix.length + 6; // mkdtemp suffix
+  for (const str of strings) {
+    let idx = str.indexOf(dirPrefix);
+    while (idx !== -1) {
+      // Only count it if the path ends at the dir name or continues into it
+      // ("<dir>x/..." is a different dir).
+      const next = str.charAt(idx + dirLen);
+      if (next === "" || next === sep) used.add(str.slice(idx, idx + dirLen));
+      idx = str.indexOf(dirPrefix, idx + 1);
+    }
+  }
+  return used;
 }
 
 /** Remove this agent's leftover temp dirs that nothing uses any more. */
@@ -120,7 +130,7 @@ export function cleanupAgentTempDirs(opts: CleanupOptions): CleanupResult {
   const root = opts.tmpRoot ?? tmpdir();
   const minAge = opts.minAgeMs ?? DEFAULT_MIN_AGE_MS;
   const now = opts.now ?? Date.now();
-  const result: CleanupResult = { removed: [], kept: [] };
+  const result: CleanupResult = { removed: [], kept: [], done: Promise.resolve() };
 
   let names: string[];
   try {
@@ -130,8 +140,24 @@ export function cleanupAgentTempDirs(opts: CleanupOptions): CleanupResult {
   }
   if (names.length === 0) return result;
 
-  // Read the process table lazily and only once.
-  let processes = opts.processes === undefined ? undefined : opts.processes;
+  const dirPrefix = join(root, agentTempDirPrefix(opts.agentId));
+  // Sessions that can still use their cwd: not archived (resumable) or alive.
+  const sessionDirs = collectDirRefs(
+    dirPrefix,
+    opts.sessions.filter((s) => !s.archived || s.state !== "exited").map((s) => s.cwd ?? ""),
+  );
+  // Read the process table lazily (only if some dir survives the cheaper
+  // checks) and only once.
+  let busy: Set<string> | null | undefined;
+  const getBusy = (): Set<string> | null => {
+    if (busy === undefined) {
+      const processes = opts.processes === undefined ? listProcesses() : opts.processes;
+      busy = processes
+        ? collectDirRefs(dirPrefix, processes.flatMap((p) => (p.cwd !== undefined ? [p.cwd, ...p.args] : p.args)))
+        : null;
+    }
+    return busy;
+  };
   const uid = typeof process.getuid === "function" ? process.getuid() : undefined;
 
   for (const name of names) {
@@ -148,20 +174,30 @@ export function cleanupAgentTempDirs(opts: CleanupOptions): CleanupResult {
         result.kept.push({ path: dir, reason: "recent" });
         continue;
       }
-      if (sessionUses(dir, opts.sessions)) {
+      if (sessionDirs.has(dir)) {
         result.kept.push({ path: dir, reason: "session" });
         continue;
       }
-      if (processes === undefined) processes = listProcesses();
-      if (processes && processUses(dir, processes)) {
+      if (getBusy()?.has(dir)) {
         result.kept.push({ path: dir, reason: "process" });
         continue;
       }
-      rmSync(dir, { recursive: true, force: true });
       result.removed.push(dir);
     } catch {
       result.kept.push({ path: dir, reason: "error" });
     }
+  }
+  if (result.removed.length > 0) {
+    // One at a time: a backlog of hundreds of dirs must not flood the I/O
+    // thread pool that live sessions also depend on.
+    const dirs = [...result.removed];
+    result.done = (async () => {
+      for (const dir of dirs) {
+        await rm(dir, { recursive: true, force: true }).catch((err) => {
+          console.error(`[agent-temp-dirs] Failed to remove ${dir}:`, err);
+        });
+      }
+    })();
   }
   return result;
 }

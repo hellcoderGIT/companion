@@ -91,7 +91,7 @@ function createMockExecutor() {
     getNextRunTime: vi.fn(() => null as Date | null),
     scheduleAgent: vi.fn(),
     stopAgent: vi.fn(),
-    cleanupTempDirs: vi.fn(() => ({ removed: [] as string[], kept: [] })),
+    cleanupTempDirs: vi.fn(() => ({ removed: [] as string[], kept: [], done: Promise.resolve() })),
     executeAgentManually: vi.fn(),
     getExecutions: vi.fn(() => []),
     listAllExecutions: vi.fn(() => ({ executions: [] as Record<string, unknown>[], total: 0 })),

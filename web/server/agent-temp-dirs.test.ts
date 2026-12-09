@@ -5,7 +5,6 @@ import { join } from "node:path";
 import {
   cleanupAgentTempDirs,
   isAgentTempDirName,
-  isPathWithin,
   listProcesses,
   type ProcessRef,
   type SessionRef,
@@ -62,24 +61,16 @@ describe("isAgentTempDirName", () => {
   });
 });
 
-describe("isPathWithin", () => {
-  it("accepts the dir itself and descendants, not siblings sharing a prefix", () => {
-    expect(isPathWithin("/tmp/a", "/tmp/a")).toBe(true);
-    expect(isPathWithin("/tmp/a/sub/deeper", "/tmp/a")).toBe(true);
-    expect(isPathWithin("/tmp/ab", "/tmp/a")).toBe(false);
-    expect(isPathWithin("", "/tmp/a")).toBe(false);
-  });
-});
-
 describe("cleanupAgentTempDirs", () => {
-  it("removes unused old dirs of this agent only", () => {
+  it("removes unused old dirs of this agent only", async () => {
     const mine = makeDir("companion-agent-alpha-aaaaaa");
     const other = makeDir("companion-agent-alpha-beta-bbbbbb");
     const unrelated = makeDir("something-else");
 
     const result = run();
-
+    // Removal runs in the background; the dir is only scheduled at first.
     expect(result.removed).toEqual([mine]);
+    await result.done;
     expect(existsSync(mine)).toBe(false);
     expect(existsSync(other)).toBe(true);
     expect(existsSync(unrelated)).toBe(true);
@@ -106,6 +97,12 @@ describe("cleanupAgentTempDirs", () => {
     expect(existsSync(dir)).toBe(true);
   });
 
+  it("is not fooled by a session in a sibling dir sharing the name prefix", async () => {
+    const dir = makeDir("companion-agent-alpha-aaaaaa");
+    await run({ sessions: [{ cwd: dir + "x", state: "connected" }] }).done;
+    expect(existsSync(dir)).toBe(false);
+  });
+
   it("removes a dir whose only session is archived and exited", () => {
     const dir = makeDir("companion-agent-alpha-aaaaaa");
     const result = run({ sessions: [{ cwd: dir, state: "exited", archived: true }] });
@@ -125,9 +122,9 @@ describe("cleanupAgentTempDirs", () => {
     expect(existsSync(dir)).toBe(true);
   });
 
-  it("is not fooled by processes in a sibling dir sharing the name prefix", () => {
+  it("is not fooled by processes in a sibling dir sharing the name prefix", async () => {
     const dir = makeDir("companion-agent-alpha-aaaaaa");
-    run({ processes: [{ cwd: dir + "x", args: [dir + "x/run.sh"] }] });
+    await run({ processes: [{ cwd: dir + "x", args: [dir + "x/run.sh"] }] }).done;
     expect(existsSync(dir)).toBe(false);
   });
 
@@ -144,10 +141,10 @@ describe("cleanupAgentTempDirs", () => {
     expect(existsSync(dir)).toBe(true);
   });
 
-  it("never follows symlinks matching the pattern", () => {
+  it("never follows symlinks matching the pattern", async () => {
     const target = makeDir("precious");
     symlinkSync(target, join(root, "companion-agent-alpha-llllll"));
-    run();
+    await run().done;
     expect(existsSync(join(target, "work.txt"))).toBe(true);
     expect(existsSync(join(root, "companion-agent-alpha-llllll"))).toBe(true);
   });
@@ -159,7 +156,8 @@ describe("cleanupAgentTempDirs", () => {
       processes: [],
       tmpRoot: join(root, "missing"),
     });
-    expect(result).toEqual({ removed: [], kept: [] });
+    expect(result.removed).toEqual([]);
+    expect(result.kept).toEqual([]);
   });
 
   it("reads the real process table by default and keeps a dir this test process sits in", () => {

@@ -309,12 +309,12 @@ export class AgentExecutor {
     try {
       const result = cleanupAgentTempDirs({ agentId, sessions: this.launcher.listSessions() });
       if (result.removed.length > 0) {
-        console.log(`[agent-executor] Removed ${result.removed.length} old temp dir(s) of agent "${agentId}"`);
+        console.log(`[agent-executor] Removing ${result.removed.length} old temp dir(s) of agent "${agentId}" in the background`);
       }
       return result;
     } catch (err) {
       console.error(`[agent-executor] Temp dir cleanup for agent "${agentId}" failed:`, err);
-      return { removed: [], kept: [] };
+      return { removed: [], kept: [], done: Promise.resolve() };
     }
   }
 
