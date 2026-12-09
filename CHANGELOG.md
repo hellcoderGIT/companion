@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.127.1](https://github.com/hellcoderGIT/companion/compare/companion-v0.127.0...companion-v0.127.1) (2026-12-09)
+
+
+### Bug Fixes
+
+* **agents:** sweep leftover agent temp working dirs nightly ([#148](https://github.com/hellcoderGIT/companion/issues/148)) ([1655afd](https://github.com/hellcoderGIT/companion/commit/1655afdd5136267729cd7c1fa86292db20ba7ce0))
+
 ## [0.127.0](https://github.com/hellcoderGIT/companion/compare/companion-v0.126.0...companion-v0.127.0) (2026-10-21)
 
 
