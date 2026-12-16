@@ -79,7 +79,9 @@ export class NoVncProxy {
     if (upstreamWs.readyState !== WebSocket.OPEN) return;
 
     try {
-      upstreamWs.send(msg instanceof Buffer ? new Uint8Array(msg) : msg);
+      // Narrow on the string side: TypeScript 7 does not narrow `Buffer` out
+      // of the false branch of `instanceof Buffer`, so test for string instead.
+      upstreamWs.send(typeof msg === "string" ? msg : new Uint8Array(msg));
     } catch {
       // Upstream may have closed
     }
