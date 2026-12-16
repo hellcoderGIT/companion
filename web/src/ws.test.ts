@@ -1976,6 +1976,32 @@ describe("task extraction: TaskUpdate", () => {
 });
 
 // ===========================================================================
+// handleMessage: session_files
+// ===========================================================================
+describe("handleMessage: session_files", () => {
+  it("stores the pushed listing via setSessionFiles", () => {
+    // The server pushes the full listing (newest first) whenever the
+    // session's files folder changes; it replaces the store's copy.
+    wsModule.connectSession("s1");
+    fireMessage({ type: "session_init", session: makeSession("s1") });
+    const setSessionFiles = vi.spyOn(useStore.getState(), "setSessionFiles");
+    const files = [
+      { path: "out/report.md", name: "report.md", dir: "out", size: 10, mtime: 2, kind: "markdown", mime: "text/markdown" },
+      { path: "a.png", name: "a.png", dir: "", size: 20, mtime: 1, kind: "image", mime: "image/png" },
+    ];
+
+    fireMessage({ type: "session_files", files });
+
+    expect(setSessionFiles).toHaveBeenCalledWith("s1", files);
+    expect(useStore.getState().sessionFiles.get("s1")).toEqual(files);
+
+    // A later push (e.g. after a delete) replaces the listing.
+    fireMessage({ type: "session_files", files: [files[1]] });
+    expect(useStore.getState().sessionFiles.get("s1")).toEqual([files[1]]);
+  });
+});
+
+// ===========================================================================
 // handleMessage: session_name_update
 // ===========================================================================
 describe("handleMessage: session_name_update", () => {

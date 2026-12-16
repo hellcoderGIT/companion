@@ -18,6 +18,7 @@ import * as sessionNames from "./session-names.js";
 import * as sessionLinearIssues from "./session-linear-issues.js";
 import { containerManager } from "./container-manager.js";
 import { registerFsRoutes } from "./routes/fs-routes.js";
+import { registerSessionFilesRoutes } from "./routes/session-files-routes.js";
 import { registerSkillRoutes } from "./routes/skills-routes.js";
 import { registerEnvRoutes } from "./routes/env-routes.js";
 import { registerSandboxRoutes } from "./routes/sandbox-routes.js";
@@ -1309,6 +1310,10 @@ export function createRoutes(
   });
 
   registerFsRoutes(api);
+  registerSessionFilesRoutes(api, {
+    sessionExists: (id) => !!launcher.getSession(id) || !!wsBridge.getSession(id),
+    onChanged: (id, files) => wsBridge.sendEphemeralToSession(id, { type: "session_files", files }),
+  });
   registerEnvRoutes(api, { webDir: WEB_DIR });
   registerSandboxRoutes(api);
 

@@ -2300,3 +2300,168 @@ describe("Codex auth", () => {
     expect(mockFetch.mock.calls[0][0]).toBe("/api/codex/auth/logout");
   });
 });
+
+// ===========================================================================
+// Session files
+// ===========================================================================
+describe("session files", () => {
+  const AUTH_KEY = "companion_auth_token";
+
+  /** fetch Response stub for the raw file endpoint (text body + headers). */
+  function rawResponse(body: string, status = 200, headers: Record<string, string> = {}, jsonBody?: unknown) {
+    return {
+      ok: status >= 200 && status < 300,
+      status,
+      statusText: status === 404 ? "Not Found" : status === 401 ? "Unauthorized" : "OK",
+      text: () => Promise.resolve(body),
+      json: () => (jsonBody === undefined ? Promise.reject(new Error("not json")) : Promise.resolve(jsonBody)),
+      headers: { get: (name: string) => headers[name] ?? null },
+    };
+  }
+
+  afterEach(() => {
+    localStorage.removeItem(AUTH_KEY);
+  });
+
+  describe("sessionFileUrl", () => {
+    it("encodes each path segment but keeps the slashes", async () => {
+      // Path-based URLs let relative links inside an HTML report resolve to
+      // sibling files, so "/" must stay literal while names are encoded.
+      const { sessionFileUrl } = await import("./api.js");
+      expect(sessionFileUrl("s1", "out/my report#1.html")).toBe("/api/sessions/s1/files/raw/out/my%20report%231.html");
+      expect(sessionFileUrl("a/b", "x.txt")).toBe("/api/sessions/a%2Fb/files/raw/x.txt");
+    });
+
+    it("appends ?download=1 only when download is requested", async () => {
+      const { sessionFileUrl } = await import("./api.js");
+      expect(sessionFileUrl("s1", "a.pdf", { download: true })).toBe("/api/sessions/s1/files/raw/a.pdf?download=1");
+      expect(sessionFileUrl("s1", "a.pdf", { download: false })).toBe("/api/sessions/s1/files/raw/a.pdf");
+    });
+  });
+
+  describe("fetchSessionFileText", () => {
+    it("sends a Range header for maxBytes plus the auth header", async () => {
+      // Previews load at most maxBytes; Range is inclusive so the end is maxBytes-1.
+      const { fetchSessionFileText } = await import("./api.js");
+      localStorage.setItem(AUTH_KEY, "tok");
+      mockFetch.mockResolvedValueOnce(rawResponse("hello"));
+
+      const res = await fetchSessionFileText("s1", "dir/a.md", { maxBytes: 1024 });
+
+      const [url, opts] = mockFetch.mock.calls[0];
+      expect(url).toBe("/api/sessions/s1/files/raw/dir/a.md");
+      expect(opts.headers).toEqual({ Authorization: "Bearer tok", Range: "bytes=0-1023" });
+      expect(res).toEqual({ text: "hello", truncated: false });
+    });
+
+    it("omits Range without maxBytes", async () => {
+      const { fetchSessionFileText } = await import("./api.js");
+      mockFetch.mockResolvedValueOnce(rawResponse("all"));
+      await fetchSessionFileText("s1", "a.txt");
+      expect(mockFetch.mock.calls[0][1].headers).toEqual({});
+    });
+
+    it("is truncated only for a 206 whose range ends before the total", async () => {
+      // Byte offsets from Content-Range are compared (not text.length, since
+      // UTF-16 code units ≠ bytes).
+      const { fetchSessionFileText } = await import("./api.js");
+      mockFetch.mockResolvedValueOnce(rawResponse("x", 206, { "Content-Range": "bytes 0-9/100" }));
+      expect((await fetchSessionFileText("s1", "a", { maxBytes: 10 })).truncated).toBe(true);
+
+      // Range covers the whole file → not truncated.
+      mockFetch.mockResolvedValueOnce(rawResponse("x", 206, { "Content-Range": "bytes 0-99/100" }));
+      expect((await fetchSessionFileText("s1", "a", { maxBytes: 200 })).truncated).toBe(false);
+
+      // 206 without a parseable Content-Range → not truncated.
+      mockFetch.mockResolvedValueOnce(rawResponse("x", 206));
+      expect((await fetchSessionFileText("s1", "a", { maxBytes: 10 })).truncated).toBe(false);
+
+      // 200 (server ignored Range) → full body, never truncated.
+      mockFetch.mockResolvedValueOnce(rawResponse("x", 200, { "Content-Range": "bytes 0-9/100" }));
+      expect((await fetchSessionFileText("s1", "a", { maxBytes: 10 })).truncated).toBe(false);
+    });
+
+    it("throws the server's error message, falling back to statusText", async () => {
+      const { fetchSessionFileText } = await import("./api.js");
+      mockFetch.mockResolvedValueOnce(rawResponse("", 404, {}, { error: "File not found" }));
+      await expect(fetchSessionFileText("s1", "gone.txt")).rejects.toThrow("File not found");
+
+      // Non-JSON error body → statusText.
+      mockFetch.mockResolvedValueOnce(rawResponse("", 404));
+      await expect(fetchSessionFileText("s1", "gone.txt")).rejects.toThrow("Not Found");
+    });
+
+    it("clears the stored token on 401", async () => {
+      // Same 401 handling as the other API helpers: the stale token is dropped.
+      const { fetchSessionFileText } = await import("./api.js");
+      localStorage.setItem(AUTH_KEY, "expired");
+      mockFetch.mockResolvedValueOnce(rawResponse("", 401, {}, { error: "Unauthorized" }));
+      await expect(fetchSessionFileText("s1", "a.txt")).rejects.toThrow("Unauthorized");
+      expect(localStorage.getItem(AUTH_KEY)).toBeNull();
+    });
+  });
+
+  describe("ensureFileAuthCookie", () => {
+    // The promise is memoized at module level, so each test loads a fresh
+    // copy of api.ts. Re-importing needs the real URL constructor, which the
+    // getFileBlob test above replaces via vi.stubGlobal and never restores;
+    // the describe callback runs at collection time, before that stub.
+    const RealURL = URL;
+    beforeEach(() => {
+      vi.stubGlobal("URL", RealURL);
+    });
+    it("re-verifies the stored token once per page load", async () => {
+      // <img>/<iframe> can't send Authorization; verifying refreshes the
+      // httpOnly cookie. Repeated calls share one request.
+      localStorage.setItem(AUTH_KEY, "tok");
+      vi.resetModules();
+      const { ensureFileAuthCookie } = await import("./api.js");
+      mockFetch.mockResolvedValue(mockResponse({ ok: true }));
+
+      const p1 = ensureFileAuthCookie();
+      const p2 = ensureFileAuthCookie();
+      expect(p2).toBe(p1);
+      await expect(p1).resolves.toBeUndefined();
+      await ensureFileAuthCookie();
+
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+      const [url, opts] = mockFetch.mock.calls[0];
+      expect(url).toBe("/api/auth/verify");
+      expect(JSON.parse(opts.body)).toEqual({ token: "tok" });
+    });
+
+    it("does nothing without a stored token (localhost auth bypass)", async () => {
+      vi.resetModules();
+      const { ensureFileAuthCookie } = await import("./api.js");
+      await expect(ensureFileAuthCookie()).resolves.toBeUndefined();
+      expect(mockFetch).not.toHaveBeenCalled();
+    });
+
+    it("resolves even when verification fails", async () => {
+      // A failed verify must not break file previews' mount effect.
+      localStorage.setItem(AUTH_KEY, "tok");
+      vi.resetModules();
+      const { ensureFileAuthCookie } = await import("./api.js");
+      mockFetch.mockRejectedValueOnce(new Error("offline"));
+      await expect(ensureFileAuthCookie()).resolves.toBeUndefined();
+    });
+  });
+
+  describe("api.listSessionFiles / api.deleteSessionFile", () => {
+    it("GETs the listing with an encoded session id", async () => {
+      const payload = { enabled: true, files: [{ path: "a.txt" }] };
+      mockFetch.mockResolvedValueOnce(mockResponse(payload));
+      expect(await api.listSessionFiles("s 1")).toEqual(payload);
+      expect(mockFetch.mock.calls[0][0]).toBe("/api/sessions/s%201/files");
+    });
+
+    it("DELETEs a file by encoded ?path=", async () => {
+      // The path goes in the query string (not the URL path), fully encoded.
+      mockFetch.mockResolvedValueOnce(mockResponse({ ok: true, files: [] }));
+      expect(await api.deleteSessionFile("s1", "dir/a&b.txt")).toEqual({ ok: true, files: [] });
+      const [url, opts] = mockFetch.mock.calls[0];
+      expect(url).toBe("/api/sessions/s1/files?path=dir%2Fa%26b.txt");
+      expect(opts.method).toBe("DELETE");
+    });
+  });
+});

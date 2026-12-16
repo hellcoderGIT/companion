@@ -12,6 +12,15 @@ vi.mock("../ws.js", () => ({
   sendToSession: vi.fn(),
 }));
 
+// The Files button has its own test file (SessionFilesButton.test.tsx) and
+// reads store state this partial mock doesn't carry. A stub keeps TopBar's
+// tests focused on where the button is mounted and with which variant.
+vi.mock("./SessionFilesButton.js", () => ({
+  SessionFilesButton: ({ sessionId, variant = "tab" }: { sessionId: string; variant?: string }) => (
+    <span data-testid={`files-button-${variant}`}>{sessionId}</span>
+  ),
+}));
+
 interface MockStoreState {
   currentSessionId: string | null;
   cliConnected: Map<string, boolean>;
@@ -179,6 +188,23 @@ describe("TopBar", () => {
     render(<TopBar />);
 
     expect(screen.queryByRole("button", { name: /density/ })).not.toBeInTheDocument();
+  });
+
+  it("mounts the Files button as a tab and as a compact icon for the current session", () => {
+    // The tab sits in the scrolling Session/Diffs strip (md+). Phones get the
+    // icon variant in the always-visible action group, because the strip is
+    // too narrow there and would scroll a third tab out of view.
+    render(<TopBar />);
+    expect(screen.getByTestId("files-button-tab")).toHaveTextContent("s1");
+    expect(screen.getByTestId("files-button-icon")).toHaveTextContent("s1");
+  });
+
+  it("does not mount the Files button without a current session", () => {
+    // Files belong to a session; the home page has none to show.
+    resetStore({ currentSessionId: null });
+    render(<TopBar />);
+    expect(screen.queryByTestId("files-button-tab")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("files-button-icon")).not.toBeInTheDocument();
   });
 
   it("passes axe accessibility checks", async () => {

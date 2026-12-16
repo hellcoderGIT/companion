@@ -24,6 +24,7 @@ import { discoverCommandsAndSkills } from "./commands-discovery.js";
 import { getSettings } from "./settings-manager.js";
 import { generateSessionTitle } from "./auto-namer.js";
 import { companionBus } from "./event-bus.js";
+import { CONTAINER_SESSION_FILES_DIR, ensureSessionFilesDir } from "./session-files.js";
 import { metricsCollector } from "./metrics-collector.js";
 import { log } from "./logger.js";
 
@@ -496,6 +497,8 @@ export class SessionOrchestrator {
       let containerInfo: ContainerInfo | undefined;
       let containerId: string | undefined;
       let containerName: string | undefined;
+      let plannedSessionId: string | undefined;
+      let containerFilesDir: string | undefined;
       let containerImage: string | undefined;
 
       // Container auth pre-flight check
@@ -568,10 +571,19 @@ export class SessionOrchestrator {
           ])),
           { port: NOVNC_CONTAINER_PORT, hostIp: "127.0.0.1" },
         ];
+        // Session files: the session id is chosen now (instead of inside
+        // launcher.launch) so its files folder can be bind-mounted into the
+        // container, where the model writes to CONTAINER_SESSION_FILES_DIR.
+        plannedSessionId = crypto.randomUUID();
+        const filesHostDir = ensureSessionFilesDir(plannedSessionId);
+        if (filesHostDir) containerFilesDir = CONTAINER_SESSION_FILES_DIR;
         const cConfig: ContainerConfig = {
           image: effectiveImage,
           ports: containerPorts,
-          volumes: body.container?.volumes,
+          volumes: [
+            ...(body.container?.volumes ?? []),
+            ...(filesHostDir ? [`${filesHostDir}:${CONTAINER_SESSION_FILES_DIR}`] : []),
+          ],
           env: { ...(envVars ?? {}), DISPLAY: ":99" },
           privileged: sandboxEnabled && effectiveImage === "the-companion:latest",
         };
@@ -694,6 +706,8 @@ export class SessionOrchestrator {
           forkSession,
           systemPrompt: backend === "codex" ? linearSystemPrompt : undefined,
           sandboxSlug: sandboxEnabled ? (body.sandboxSlug || undefined) : undefined,
+          sessionId: plannedSessionId,
+          containerFilesDir,
         });
       } catch (e) {
         // Clean up container if it was created but launch failed
@@ -848,6 +862,7 @@ export class SessionOrchestrator {
     this.relaunchHistory.delete(sessionId);
     this.relaunchingSet.delete(sessionId);
     this.intentionalKills.delete(sessionId);
+    companionBus.emit("session:deleted", { sessionId });
     return { ok: true, worktree: worktreeResult };
   }
 

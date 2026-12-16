@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { PermissionBanner } from "./PermissionBanner.js";
 import { MessageBubble } from "./MessageBubble.js";
 import { DensityProvider } from "./density.js";
@@ -50,6 +50,11 @@ import { SessionItem } from "./SessionItem.js";
 import type { CreationProgressEvent } from "../types.js";
 import type { SessionItem as SessionItemType } from "../utils/project-grouping.js";
 import { MagicUIDashboard } from "./MagicUIDashboard.js";
+import { SessionFilesDock } from "./SessionFilesDock.js";
+import { SessionFilesSheet } from "./SessionFilesButton.js";
+import { SessionFilesList } from "./SessionFilesList.js";
+import { CsvTable } from "./SessionFilePreview.js";
+import type { SessionFileEntry } from "../api.js";
 import type { MagicUiDashboardState } from "../../server/magic-ui-types.js";
 import type { DecisionModel } from "../magic-ui/bridge.js";
 
@@ -1030,6 +1035,14 @@ export function Playground() {
           description="Sandboxed iframe runtime fed a canned dashboard snapshot + a live decision prompt (fully interactive in-browser)"
         >
           <MagicUIPlaygroundHarness />
+        </Section>
+
+        {/* ─── Session Files ──────────────────────────────── */}
+        <Section
+          title="Session Files"
+          description="Files the agent saved for the user: gutter dock (wide screens), Files sheet (top-bar button on narrow screens / phones), and the CSV table renderer from the preview. New files get a dot; the newest carries the Latest pill. Previews need a live session, so clicks here only report the request."
+        >
+          <SessionFilesPlaygroundHarness />
         </Section>
 
         {/* ─── Real Chat Stack ──────────────────────────────── */}
@@ -3500,6 +3513,120 @@ function MagicUIPlaygroundHarness() {
         </button>
         {lastResponse && <span className="font-mono-code truncate">answered: {lastResponse}</span>}
       </div>
+    </div>
+  );
+}
+
+// ─── Session Files mocks ─────────────────────────────────────────────────────
+
+const FILES_MOCK_SESSION_ID = "playground-files";
+
+function mockSessionFile(
+  path: string,
+  kind: SessionFileEntry["kind"],
+  mime: string,
+  size: number,
+  mtime: number,
+): SessionFileEntry {
+  const name = path.split("/").pop() ?? path;
+  const dir = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
+  return { path, name, dir, size, mtime, kind, mime };
+}
+
+/** Newest first, like the server listing. The first two are "new". */
+function buildMockSessionFiles(now: number): SessionFileEntry[] {
+  const min = 60_000;
+  // Offsets sit mid-minute so lists that captured "now" a few ms apart still
+  // agree on the relative time ("2m ago").
+  return [
+    mockSessionFile("sales_by_month.png", "image", "image/png", 19_452, now - 40_000),
+    mockSessionFile("q4_sales_report.html", "html", "text/html", 3_215, now - 2 * min - 25_000),
+    mockSessionFile("bestsellers.csv", "csv", "text/csv", 265, now - 9 * min - 25_000),
+    mockSessionFile("restock_plan.md", "markdown", "text/markdown", 1_053, now - 19 * min - 25_000),
+    mockSessionFile("import_inventory.py", "code", "text/x-python", 2_938, now - 21 * min - 25_000),
+    mockSessionFile("exports/q3_invoices.pdf", "pdf", "application/pdf", 482_113, now - 3 * 60 * min - 25_000),
+    mockSessionFile("exports/catalog_backup.zip", "archive", "application/zip", 7_340_032, now - 26 * 60 * min - 25_000),
+  ];
+}
+
+const MOCK_FILES_CSV = `Title;Author;Copies;Price
+The Hobbit;J. R. R. Tolkien;42;12,50
+Dune;Frank Herbert;31;14,90
+"Neuromancer";William Gibson;18;11,00
+Emma;Jane Austen;9;8,75`;
+
+function SessionFilesPlaygroundHarness() {
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const sheetButtonRef = useRef<HTMLButtonElement>(null);
+  const files = useStore((s) => s.sessionFiles.get(FILES_MOCK_SESSION_ID)) ?? [];
+  const previewRequest = useStore((s) =>
+    s.filePreview?.sessionId === FILES_MOCK_SESSION_ID ? s.filePreview.path : null,
+  );
+
+  useEffect(() => {
+    // Seed the store directly (not via setSessionFiles) so the "seen" baseline
+    // is deterministic: everything but the two newest files counts as seen,
+    // regardless of what an earlier playground visit left in localStorage.
+    const mockFiles = buildMockSessionFiles(Date.now());
+    const seen = Object.fromEntries(mockFiles.slice(2).map((f) => [f.path, f.mtime]));
+    useStore.setState((s) => {
+      const sessionFiles = new Map(s.sessionFiles);
+      sessionFiles.set(FILES_MOCK_SESSION_ID, mockFiles);
+      const seenSessionFiles = new Map(s.seenSessionFiles);
+      seenSessionFiles.set(FILES_MOCK_SESSION_ID, seen);
+      return { sessionFiles, seenSessionFiles };
+    });
+  }, []);
+
+  // The playground route doesn't mount the preview modal; show what would open.
+  const onOpen = (file: SessionFileEntry) => useStore.getState().openFilePreview(FILES_MOCK_SESSION_ID, file.path);
+
+  return (
+    <div className="space-y-4" data-testid="playground-session-files">
+      <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_384px]">
+        <Card label="Dock in the chat gutter (wide screens)">
+          <div className="relative h-[460px] rounded-lg border border-dashed border-cc-border bg-cc-bg overflow-hidden">
+            <div className="absolute left-6 top-6 right-[340px] space-y-3" aria-hidden="true">
+              <div className="h-3 w-2/3 rounded bg-cc-hover" />
+              <div className="h-3 w-5/6 rounded bg-cc-hover" />
+              <div className="h-3 w-1/2 rounded bg-cc-hover" />
+              <div className="h-24 rounded-lg bg-cc-hover/70" />
+              <div className="h-3 w-3/4 rounded bg-cc-hover" />
+            </div>
+            <SessionFilesDock sessionId={FILES_MOCK_SESSION_ID} />
+          </div>
+        </Card>
+        <Card label="Files sheet content (popover / phone bottom sheet)">
+          <div className="rounded-2xl border border-cc-border bg-cc-card p-2 max-h-[460px] overflow-y-auto">
+            <SessionFilesList sessionId={FILES_MOCK_SESSION_ID} files={files} onOpen={onOpen} />
+          </div>
+        </Card>
+      </div>
+      <div className="flex flex-wrap items-center gap-3 text-[12px] text-cc-muted">
+        <button
+          ref={sheetButtonRef}
+          type="button"
+          onClick={() => setSheetOpen(true)}
+          className="px-3 py-1.5 rounded-lg border border-cc-border text-cc-fg hover:bg-cc-hover cursor-pointer"
+        >
+          Open Files sheet
+        </button>
+        <span data-testid="playground-files-preview-request">
+          {previewRequest ? `Preview requested: ${previewRequest}` : "Click a file to request its preview."}
+        </span>
+      </div>
+      <Card label="Preview renderer: CSV table (delimiter auto-detected)">
+        <div className="h-[200px] rounded-lg border border-cc-border overflow-hidden">
+          <CsvTable text={MOCK_FILES_CSV} isTsv={false} truncatedSource={false} />
+        </div>
+      </Card>
+      {sheetOpen && (
+        <SessionFilesSheet
+          sessionId={FILES_MOCK_SESSION_ID}
+          anchorRef={sheetButtonRef}
+          onClose={() => setSheetOpen(false)}
+        />
+      )}
     </div>
   );
 }

@@ -21,6 +21,12 @@ import { resolveBinary, getEnrichedPath } from "./path-resolver.js";
 import { containerManager } from "./container-manager.js";
 import { companionBus } from "./event-bus.js";
 import {
+  buildSessionFilesPrompt,
+  ensureSessionFilesDir,
+  isValidSessionId,
+  SESSION_FILES_ENV_VAR,
+} from "./session-files.js";
+import {
   getLegacyCodexHome,
   resolveCompanionCodexSessionHome,
 } from "./codex-home.js";
@@ -147,6 +153,9 @@ export interface SdkSessionInfo {
   containerImage?: string;
   /** Runtime cwd inside container for agent RPC calls (e.g. "/workspace"). */
   containerCwd?: string;
+  /** Where the session-files folder is bind-mounted inside the container.
+   *  Absent for containers created before the files feature (no mount). */
+  containerFilesDir?: string;
 
   /** One-shot token validated on the CLI WS upgrade when cliBridgeMode === "jsonHandoff". */
   bridgeToken?: string;
@@ -189,6 +198,11 @@ export interface LaunchOptions {
   systemPrompt?: string;
   /** Sandbox profile slug used for this session */
   sandboxSlug?: string;
+  /** Use this Companion session id instead of generating one. Lets callers
+   *  prepare per-session resources (the files bind mount) before launch. */
+  sessionId?: string;
+  /** Container path the session-files folder is mounted at (Docker only). */
+  containerFilesDir?: string;
 }
 
 /**
@@ -314,7 +328,10 @@ export class CliLauncher {
    * Launch a new CLI session (Claude Code or Codex).
    */
   launch(options: LaunchOptions = {}): SdkSessionInfo {
-    const sessionId = randomUUID();
+    const sessionId =
+      options.sessionId && isValidSessionId(options.sessionId) && !this.sessions.has(options.sessionId)
+        ? options.sessionId
+        : randomUUID();
     const cwd = options.cwd || process.cwd();
     const backendType = options.backendType || "claude";
 
@@ -352,6 +369,7 @@ export class CliLauncher {
       info.containerName = options.containerName;
       info.containerImage = options.containerImage;
       info.containerCwd = options.containerCwd || "/workspace";
+      if (options.containerFilesDir) info.containerFilesDir = options.containerFilesDir;
     }
 
     this.sessions.set(sessionId, info);
@@ -501,6 +519,24 @@ export class CliLauncher {
   }
 
   /**
+   * Session-files wiring for one spawn (see session-files.ts): the folder as
+   * the CLI sees it, the model instructions, and the env var. Runs on every
+   * spawn, relaunches included, so the hint survives --resume. Returns null
+   * when the feature is off, the folder can't be created, or a Docker session
+   * has no bind mount for it (containers created before this feature).
+   */
+  private sessionFilesSetup(
+    sessionId: string,
+    info: SdkSessionInfo,
+  ): { dir: string; prompt: string; env: Record<string, string> } | null {
+    const hostDir = ensureSessionFilesDir(sessionId);
+    if (!hostDir) return null;
+    const dir = info.containerId ? info.containerFilesDir : hostDir;
+    if (!dir) return null;
+    return { dir, prompt: buildSessionFilesPrompt(dir), env: { [SESSION_FILES_ENV_VAR]: dir } };
+  }
+
+  /**
    * Launch a Claude session over the official Agent SDK (claude-sdk-adapter).
    * Mirrors the stdio path's contract: same adapter-created event, same
    * session:exited emission (driving proactive keepalive relaunch), same
@@ -518,6 +554,7 @@ export class CliLauncher {
       `${options.resumeSessionId ? ` (resume ${options.resumeSessionId})` : ""}`,
     );
 
+    const files = this.sessionFilesSetup(sessionId, info);
     const adapter = new SdkClaudeAdapter(sessionId, {
       recorder: this.recorder ?? undefined,
       cwd: info.cwd,
@@ -564,8 +601,10 @@ export class CliLauncher {
       resume: options.resumeSessionId,
       resumeSessionAt: options.resumeSessionAt,
       forkSession: options.forkSession,
-      env: options.env,
+      env: files ? { ...(options.env ?? {}), ...files.env } : options.env,
       claudeBinary: binary,
+      appendSystemPrompt: files?.prompt,
+      additionalDirectories: files ? [files.dir] : undefined,
     });
 
     this.sdkAdapters.set(sessionId, adapter);
@@ -635,6 +674,15 @@ export class CliLauncher {
       "--verbose",
       "--permission-prompt-tool", "stdio",
     ];
+
+    // Session files folder: allowed as an extra working dir so writes there
+    // don't count as "outside the project", and exported as an env var so
+    // Bash-generated files (python > $COMPANION_FILES_DIR/x.csv) land there.
+    const files = this.sessionFilesSetup(sessionId, info);
+    if (files) {
+      args.push("--add-dir", files.dir);
+      options = { ...options, env: { ...(options.env ?? {}), ...files.env } };
+    }
 
     if (options.model) {
       args.push("--model", options.model);
@@ -736,6 +784,7 @@ export class CliLauncher {
       cwd: info.cwd,
       // Lets the adapter quote the CLI's own stderr in its kill/stall warnings.
       getStderrTail: () => this.stderrTails.get(sessionId) ?? "",
+      appendSystemPrompt: files?.prompt,
     });
     adapter.attachStdio(proc);
     companionBus.emit("backend:claude-adapter-created", { sessionId, adapter });
@@ -811,6 +860,17 @@ export class CliLauncher {
   }
 
   private spawnCodex(sessionId: string, info: SdkSessionInfo, options: LaunchOptions): void {
+    // Session files: env var for the shell tool + developer instructions.
+    // Codex always runs with danger-full-access here, so no writable-root
+    // change is needed for the folder.
+    const files = this.sessionFilesSetup(sessionId, info);
+    if (files) {
+      options = {
+        ...options,
+        env: { ...(options.env ?? {}), ...files.env },
+        systemPrompt: [options.systemPrompt, files.prompt].filter(Boolean).join("\n\n"),
+      };
+    }
     const useWs = isCodexWsTransportEnabled();
     if (useWs) {
       this.spawnCodexWs(sessionId, info, options);

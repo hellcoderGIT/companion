@@ -245,7 +245,7 @@ export function AssistantAvatar() {
   );
 }
 
-function MarkdownContent({ text, showCursor = false }: { text: string; showCursor?: boolean }) {
+export function MarkdownContent({ text, showCursor = false }: { text: string; showCursor?: boolean }) {
   return (
     <div className="markdown-body text-[14px] sm:text-[15px] text-cc-fg leading-relaxed overflow-hidden">
       <Markdown

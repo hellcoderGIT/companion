@@ -86,6 +86,18 @@ vi.mock("./auto-namer.js", () => ({
   generateSessionTitle: vi.fn(async () => "Test Title"),
 }));
 
+// Session files: container sessions create the files folder (on the host)
+// before launch so it can be bind-mounted. Mocked so these tests never create
+// folders under the real ~/.companion/session-files, and so the mount and
+// launch options can be asserted. Returns a fake host path by default.
+const mockEnsureSessionFilesDir = vi.hoisted(() =>
+  vi.fn((sessionId: string): string | null => `/host/session-files/${sessionId}`),
+);
+vi.mock("./session-files.js", () => ({
+  CONTAINER_SESSION_FILES_DIR: "/companion-files",
+  ensureSessionFilesDir: mockEnsureSessionFilesDir,
+}));
+
 const mockImagePullIsReady = vi.hoisted(() => vi.fn(() => true));
 const mockImagePullGetState = vi.hoisted(() => vi.fn(() => ({ image: "", status: "ready", progress: [] })));
 const mockImagePullEnsureImage = vi.hoisted(() => vi.fn());
@@ -2218,6 +2230,100 @@ describe("SessionOrchestrator", () => {
       );
       expect(deps.launcher.relaunch).not.toHaveBeenCalled();
       vi.useRealTimers();
+    });
+  });
+
+  // ── Session files ─────────────────────────────────────────────────────────
+
+  describe("session files", () => {
+    const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+    /** Env + sandbox mocks that make createSession() take the container path. */
+    function enableContainerPath() {
+      vi.mocked(envManager.getEnv).mockReturnValue({
+        name: "Docker",
+        slug: "docker",
+        variables: { CLAUDE_CODE_OAUTH_TOKEN: "token" },
+        createdAt: 1,
+        updatedAt: 1,
+      } as any);
+      vi.mocked(sandboxManager.getSandbox).mockReturnValue({
+        name: "Docker",
+        slug: "docker",
+        createdAt: 1,
+        updatedAt: 1,
+      });
+    }
+
+    it("deleteSession emits session:deleted so per-session resources get cleaned up", async () => {
+      // The session-files watcher listens for this to remove the folder.
+      const deleted: string[] = [];
+      companionBus.on("session:deleted", ({ sessionId }) => { deleted.push(sessionId); });
+      await orchestrator.deleteSession("s1");
+      expect(deleted).toEqual(["s1"]);
+    });
+
+    it("archiveSession does NOT emit session:deleted (archived sessions keep their files)", async () => {
+      const deleted: string[] = [];
+      companionBus.on("session:deleted", ({ sessionId }) => { deleted.push(sessionId); });
+      await orchestrator.archiveSession("s1");
+      expect(deleted).toEqual([]);
+    });
+
+    it("container sessions pre-pick the session id and bind-mount its files folder", async () => {
+      // The id must be known before the container exists, so the orchestrator
+      // generates it and hands it to launch() along with the in-container path.
+      enableContainerPath();
+      const result = await orchestrator.createSession({
+        cwd: "/test",
+        envSlug: "docker",
+        sandboxEnabled: true,
+        sandboxSlug: "docker",
+        container: { volumes: ["/data:/data:ro"] },
+      });
+      expect(result.ok).toBe(true);
+
+      expect(mockEnsureSessionFilesDir).toHaveBeenCalledTimes(1);
+      const plannedId = mockEnsureSessionFilesDir.mock.calls[0][0];
+      expect(plannedId).toMatch(UUID_RE);
+
+      // Caller volumes are kept; the files mount is appended.
+      const cConfig = vi.mocked(containerManager.createContainer).mock.calls[0][2] as { volumes?: string[] };
+      expect(cConfig.volumes).toEqual(["/data:/data:ro", `/host/session-files/${plannedId}:/companion-files`]);
+
+      expect(deps.launcher.launch).toHaveBeenCalledWith(
+        expect.objectContaining({ sessionId: plannedId, containerFilesDir: "/companion-files" }),
+      );
+    });
+
+    it("container sessions get no files mount when the folder can't be created (or the feature is off)", async () => {
+      // ensureSessionFilesDir returns null when disabled or on fs errors —
+      // the container must still start, just without the mount.
+      enableContainerPath();
+      mockEnsureSessionFilesDir.mockReturnValueOnce(null);
+      const result = await orchestrator.createSession({
+        cwd: "/test",
+        envSlug: "docker",
+        sandboxEnabled: true,
+        sandboxSlug: "docker",
+      });
+      expect(result.ok).toBe(true);
+
+      const cConfig = vi.mocked(containerManager.createContainer).mock.calls[0][2] as { volumes?: string[] };
+      expect(cConfig.volumes).toEqual([]);
+      const launchOpts = deps.launcher.launch.mock.calls[0][0];
+      expect(launchOpts.containerFilesDir).toBeUndefined();
+      // The pre-picked id is still passed so the session id is stable.
+      expect(launchOpts.sessionId).toMatch(UUID_RE);
+    });
+
+    it("host (non-container) sessions let the launcher pick the id and need no mount", async () => {
+      const result = await orchestrator.createSession({ cwd: "/test" });
+      expect(result.ok).toBe(true);
+      expect(mockEnsureSessionFilesDir).not.toHaveBeenCalled();
+      const launchOpts = deps.launcher.launch.mock.calls[0][0];
+      expect(launchOpts.sessionId).toBeUndefined();
+      expect(launchOpts.containerFilesDir).toBeUndefined();
     });
   });
 });

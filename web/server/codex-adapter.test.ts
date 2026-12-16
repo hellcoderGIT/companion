@@ -4601,6 +4601,87 @@ describe("CodexAdapter with ICodexTransport", () => {
     // The plan handler accumulates; coverage of extractPlanTodosFromMarkdown
     // is the goal here
   });
+
+  // ── systemPrompt → developerInstructions ──────────────────────────────────
+  // The adapter's systemPrompt (Linear context + session-files hint) used to
+  // be sent as `instructions`, a field the app-server schema doesn't have, so
+  // Codex silently dropped it. It must now be sent as `developerInstructions`
+  // on thread/start, thread/resume, and the resume→start fallback.
+  describe("systemPrompt → developerInstructions", () => {
+    const PROMPT = "# Sharing files with the user\nSave files to /files.";
+
+    it("sends developerInstructions (not instructions) on thread/start", async () => {
+      const mock = createMockTransport();
+      new CodexAdapter(mock.transport, "dev-instr-start", { model: "o4-mini", cwd: "/w", systemPrompt: PROMPT });
+      await new Promise((r) => setTimeout(r, 20));
+      mock.resolveCall(1, { userAgent: "codex" });
+      await new Promise((r) => setTimeout(r, 20));
+
+      expect(mock.calls[1]?.method).toBe("thread/start");
+      expect(mock.calls[1]?.params.developerInstructions).toBe(PROMPT);
+      expect(mock.calls[1]?.params).not.toHaveProperty("instructions");
+    });
+
+    it("omits developerInstructions when no systemPrompt is configured", async () => {
+      const mock = createMockTransport();
+      new CodexAdapter(mock.transport, "dev-instr-none", { model: "o4-mini", cwd: "/w" });
+      await new Promise((r) => setTimeout(r, 20));
+      mock.resolveCall(1, { userAgent: "codex" });
+      await new Promise((r) => setTimeout(r, 20));
+
+      expect(mock.calls[1]?.method).toBe("thread/start");
+      expect(mock.calls[1]?.params).not.toHaveProperty("developerInstructions");
+      expect(mock.calls[1]?.params).not.toHaveProperty("instructions");
+    });
+
+    it("also sends developerInstructions on thread/resume so a relaunch keeps the hint", async () => {
+      // Without this, a --resume'd Codex session would lose the files instructions.
+      const mock = createMockTransport();
+      new CodexAdapter(mock.transport, "dev-instr-resume", {
+        model: "o4-mini",
+        cwd: "/w",
+        threadId: "thr_existing",
+        systemPrompt: PROMPT,
+      });
+      await new Promise((r) => setTimeout(r, 20));
+      mock.resolveCall(1, { userAgent: "codex" });
+      await new Promise((r) => setTimeout(r, 20));
+
+      expect(mock.calls[1]?.method).toBe("thread/resume");
+      expect(mock.calls[1]?.params.threadId).toBe("thr_existing");
+      expect(mock.calls[1]?.params.developerInstructions).toBe(PROMPT);
+    });
+
+    it("omits developerInstructions on thread/resume when no systemPrompt is configured", async () => {
+      const mock = createMockTransport();
+      new CodexAdapter(mock.transport, "dev-instr-resume-none", { model: "o4-mini", threadId: "thr_existing" });
+      await new Promise((r) => setTimeout(r, 20));
+      mock.resolveCall(1, { userAgent: "codex" });
+      await new Promise((r) => setTimeout(r, 20));
+
+      expect(mock.calls[1]?.method).toBe("thread/resume");
+      expect(mock.calls[1]?.params).not.toHaveProperty("developerInstructions");
+    });
+
+    it("sends developerInstructions on the fallback thread/start after a failed resume", async () => {
+      const mock = createMockTransport();
+      new CodexAdapter(mock.transport, "dev-instr-fallback", {
+        model: "o4-mini",
+        cwd: "/w",
+        threadId: "thr_stale",
+        systemPrompt: PROMPT,
+      });
+      await new Promise((r) => setTimeout(r, 20));
+      mock.resolveCall(1, { userAgent: "codex" });
+      await new Promise((r) => setTimeout(r, 20));
+      mock.rejectCall(2, new Error("no rollout found for thread id thr_stale"));
+      await new Promise((r) => setTimeout(r, 50));
+
+      expect(mock.calls[2]?.method).toBe("thread/start");
+      expect(mock.calls[2]?.params.developerInstructions).toBe(PROMPT);
+      expect(mock.calls[2]?.params).not.toHaveProperty("instructions");
+    });
+  });
 });
 
 // ─── StdioTransport RPC Timeout Tests ──────────────────────────────────────

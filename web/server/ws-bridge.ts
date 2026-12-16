@@ -183,6 +183,19 @@ export class WsBridge {
     this.broadcastToBrowsers(session, msg);
   }
 
+  /**
+   * Send a message to every browser of a session WITHOUT sequencing or replay
+   * buffering. For state snapshots that are cheap to refetch (session files),
+   * so they don't crowd conversation events out of the replay buffer.
+   */
+  sendEphemeralToSession(sessionId: string, msg: BrowserIncomingMessage): void {
+    const session = this.sessions.get(sessionId);
+    if (!session) return;
+    for (const ws of session.browserSockets) {
+      this.sendToBrowser(ws, msg);
+    }
+  }
+
   /** Attach a persistent store. Call restoreFromDisk() after. */
   setStore(store: SessionStore): void {
     this.store = store;

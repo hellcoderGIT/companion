@@ -177,7 +177,10 @@ export interface CodexAdapterOptions {
   recorder?: RecorderManager;
   /** Callback to kill the underlying process/connection on disconnect. */
   killProcess?: () => Promise<void> | void;
-  /** Optional system prompt injected into thread/start as instructions (e.g. Linear context). */
+  /** Optional system prompt (Linear context, session-files hint). Sent as
+   *  `developerInstructions` on thread/start AND thread/resume. (It used to be
+   *  sent as `instructions`, a field the app-server schema doesn't have, so
+   *  it was silently dropped.) */
   systemPrompt?: string;
 }
 
@@ -1043,6 +1046,7 @@ export class CodexAdapter implements IBackendAdapter {
                 cwd: this.getExecutionCwd(),
                 approvalPolicy: this.mapApprovalPolicy(this.currentPermissionMode),
                 sandbox: this.options.sandbox || this.mapSandboxPolicy(this.currentPermissionMode),
+                ...(this.options.systemPrompt ? { developerInstructions: this.options.systemPrompt } : {}),
               }) as { thread: { id: string } };
               this.threadId = resumeResult.thread.id;
             } catch (resumeErr) {
@@ -1059,7 +1063,7 @@ export class CodexAdapter implements IBackendAdapter {
                 cwd: this.getExecutionCwd(),
                 approvalPolicy: this.mapApprovalPolicy(this.currentPermissionMode),
                 sandbox: this.options.sandbox || this.mapSandboxPolicy(this.currentPermissionMode),
-                ...(this.options.systemPrompt ? { instructions: this.options.systemPrompt } : {}),
+                ...(this.options.systemPrompt ? { developerInstructions: this.options.systemPrompt } : {}),
               }) as { thread: { id: string } };
               this.threadId = freshResult.thread.id;
               // Update options.threadId so subsequent resetForReconnect calls
@@ -1078,7 +1082,7 @@ export class CodexAdapter implements IBackendAdapter {
               cwd: this.getExecutionCwd(),
               approvalPolicy: this.mapApprovalPolicy(this.currentPermissionMode),
               sandbox: this.options.sandbox || this.mapSandboxPolicy(this.currentPermissionMode),
-              ...(this.options.systemPrompt ? { instructions: this.options.systemPrompt } : {}),
+              ...(this.options.systemPrompt ? { developerInstructions: this.options.systemPrompt } : {}),
             }) as { thread: { id: string } };
             this.threadId = threadResult.thread.id;
           }

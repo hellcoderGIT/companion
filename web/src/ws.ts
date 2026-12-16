@@ -1491,6 +1491,13 @@ function handleParsedMessage(
       break;
     }
 
+    case "session_files": {
+      // Full listing of the session's files folder (newest first). Sent
+      // unsequenced whenever it changes; see server/session-files.ts.
+      store.setSessionFiles(sessionId, data.files);
+      break;
+    }
+
     case "magic_ui_state": {
       // Full dashboard snapshot from the MagicUI watcher (server never sends
       // partial patches — the iframe runtime diffs snapshots against its DOM).

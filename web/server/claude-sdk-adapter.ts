@@ -56,6 +56,10 @@ export interface SdkAttachOptions {
   /** Path to the installed `claude` binary, so the SDK drives the same
    *  logged-in CLI (and the same subscription auth) as the stdio transport. */
   claudeBinary?: string;
+  /** Appended to the Claude Code preset system prompt (session-files hint). */
+  appendSystemPrompt?: string;
+  /** Extra directories the CLI may read/write besides cwd (session files folder). */
+  additionalDirectories?: string[];
 }
 
 export class SdkClaudeAdapter extends ClaudeAdapter {
@@ -107,6 +111,10 @@ export class SdkClaudeAdapter extends ClaudeAdapter {
       ...(options.resumeSessionAt ? { resumeSessionAt: options.resumeSessionAt } : {}),
       ...(options.forkSession ? { forkSession: true } : {}),
       ...(options.claudeBinary ? { pathToClaudeCodeExecutable: options.claudeBinary } : {}),
+      ...(options.appendSystemPrompt
+        ? { systemPrompt: { type: "preset" as const, preset: "claude_code" as const, append: options.appendSystemPrompt } }
+        : {}),
+      ...(options.additionalDirectories?.length ? { additionalDirectories: options.additionalDirectories } : {}),
       // Preserve the full server environment: the CLI resolves subscription
       // OAuth credentials itself, exactly like the stdio transport. (Do NOT
       // inject ANTHROPIC_API_KEY here — it would silently switch sessions

@@ -230,6 +230,14 @@ export class ClaudeAdapter implements IBackendAdapter {
   private stdioBuffer = "";
   /** Whether the one-time `initialize` control_request handshake has been sent. */
   private stdioInitialized = false;
+  /**
+   * System-prompt text this adapter always appends (session-files hint).
+   * An `initialize` that carries its own `appendSystemPrompt` (Linear/agent
+   * context via injectSystemPrompt) REPLACES the CLI's append rather than
+   * adding to it (verified against CLI 2.1.337), so the base text is merged
+   * into every outbound initialize instead of being sent separately.
+   */
+  private baseAppendSystemPrompt: string | null = null;
   /** The spawned child process (stdio transport), so we can detect/kill a
    *  process that lingers after its stdout transport has died. */
   private stdioProc: Subprocess | null = null;
@@ -316,9 +324,14 @@ export class ClaudeAdapter implements IBackendAdapter {
        *  before it dropped its stdout, so it is the one piece of evidence that
        *  can explain a wedge rather than just report it. */
       getStderrTail?: () => string;
+      /** Text always appended to the CLI's system prompt (e.g. the
+       *  session-files hint). Delivered through the stdio `initialize`
+       *  handshake, merged into any caller-supplied initialize. */
+      appendSystemPrompt?: string;
     },
   ) {
     this.sessionId = sessionId;
+    this.baseAppendSystemPrompt = opts?.appendSystemPrompt?.trim() || null;
     this.recorder = opts?.recorder ?? null;
     this.getStderrTail = opts?.getStderrTail ?? null;
     this.onActivityUpdate = opts?.onActivityUpdate ?? null;
@@ -970,8 +983,33 @@ export class ClaudeAdapter implements IBackendAdapter {
     this.sendRaw(JSON.stringify({
       type: "control_request",
       request_id: randomUUID(),
-      request: { subtype: "initialize" },
+      request: {
+        subtype: "initialize",
+        ...(this.baseAppendSystemPrompt ? { appendSystemPrompt: this.baseAppendSystemPrompt } : {}),
+      },
     }));
+  }
+
+  /**
+   * Merge the adapter's base system-prompt append into an outbound
+   * `initialize` control_request. Other messages pass through untouched.
+   */
+  private withBaseAppend(ndjson: string): string {
+    const base = this.baseAppendSystemPrompt;
+    if (!base || !ndjson.includes("initialize")) return ndjson;
+    try {
+      const parsed = JSON.parse(ndjson) as {
+        type?: string;
+        request?: { subtype?: string; appendSystemPrompt?: unknown };
+      };
+      if (parsed?.type !== "control_request" || parsed.request?.subtype !== "initialize") return ndjson;
+      const existing = typeof parsed.request.appendSystemPrompt === "string" ? parsed.request.appendSystemPrompt : "";
+      if (existing.includes(base)) return ndjson;
+      parsed.request.appendSystemPrompt = existing ? `${existing}\n\n${base}` : base;
+      return JSON.stringify(parsed);
+    } catch {
+      return ndjson;
+    }
   }
 
   /** True when this adapter owns the child process via stdio (vs legacy WS). */
@@ -1876,7 +1914,8 @@ export class ClaudeAdapter implements IBackendAdapter {
    * Send an NDJSON string to the CLI. If the CLI socket is not yet connected,
    * queues the message for later delivery (flushed in attachWebSocket).
    */
-  private sendToBackend(ndjson: string): boolean {
+  private sendToBackend(rawNdjson: string): boolean {
+    const ndjson = this.withBaseAppend(rawNdjson);
     if (!this.isConnected()) {
       console.log(
         `[claude-adapter] CLI not yet connected for session ${this.sessionId}, queuing message`,

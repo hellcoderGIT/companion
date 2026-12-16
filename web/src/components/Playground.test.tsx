@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 
 beforeAll(() => {
   Element.prototype.scrollIntoView = vi.fn();
@@ -37,5 +37,40 @@ describe("Playground", () => {
     expect(screen.getByText("Interesting Events")).toBeTruthy();
     expect(screen.getByText("Context compacted (auto, pre-tokens: 182344).")).toBeTruthy();
     expect(screen.getByText("Hook success: lint (post_tool_use) (exit 0).")).toBeTruthy();
+  });
+
+  it("renders the Session Files section with dock, sheet list and CSV renderer", () => {
+    // The playground seeds 7 mock files for its own session (no server), with
+    // the two newest unseen. Dock + list must show them newest first, flag the
+    // newest as Latest, and clicking a file must request its preview.
+    render(<Playground />);
+    const section = screen.getByTestId("playground-session-files");
+    expect(screen.getByRole("heading", { name: "Session Files" })).toBeTruthy();
+
+    // Dock header (count + "2 new") and both lists render the newest file.
+    const dock = within(section).getByRole("complementary", { name: /files/i });
+    expect(within(dock).getByText("2 new")).toBeTruthy();
+    const lists = within(section).getAllByRole("list", { name: "Session files, newest first" });
+    expect(lists.length).toBeGreaterThanOrEqual(2);
+    for (const list of lists) {
+      const items = within(list).getAllByRole("listitem");
+      expect(items).toHaveLength(7);
+      expect(within(items[0]).getByText("sales_by_month.png")).toBeTruthy();
+      expect(within(items[0]).getByText("Latest")).toBeTruthy();
+    }
+
+    // Clicking a file records a preview request for the mock session.
+    fireEvent.click(within(lists[1]).getByRole("button", { name: /^Preview bestsellers\.csv/ }));
+    expect(screen.getByTestId("playground-files-preview-request").textContent).toBe(
+      "Preview requested: bestsellers.csv",
+    );
+
+    // CSV renderer splits on the detected ";" delimiter and unquotes cells.
+    expect(within(section).getByRole("columnheader", { name: "Author" })).toBeTruthy();
+    expect(within(section).getByText("Neuromancer")).toBeTruthy();
+
+    // The Files sheet opens as a dialog from the playground button.
+    fireEvent.click(within(section).getByRole("button", { name: "Open Files sheet" }));
+    expect(screen.getByRole("dialog", { name: "Session files" })).toBeTruthy();
   });
 });

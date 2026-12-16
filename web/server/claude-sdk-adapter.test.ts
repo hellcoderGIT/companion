@@ -296,3 +296,28 @@ describe("SdkClaudeAdapter", () => {
     expect(JSON.stringify(first.message.content)).toContain("early");
   });
 });
+
+// ─── Session files options ──────────────────────────────────────────────────
+// The launcher passes the session-files hint and folder for SDK sessions too:
+// the hint is appended to the Claude Code preset system prompt (not replacing
+// it), and the folder is an additional directory the CLI may write to.
+describe("SdkClaudeAdapter session files options", () => {
+  it("appends the hint to the claude_code preset and allows the files folder", () => {
+    mockState.lastQuery = new MockQuery();
+    const adapter = new SdkClaudeAdapter("files-sdk");
+    adapter.attachSdk({ appendSystemPrompt: "Save files to /files", additionalDirectories: ["/files"] });
+    const opts = mockState.lastParams?.options ?? {};
+    expect(opts.systemPrompt).toEqual({ type: "preset", preset: "claude_code", append: "Save files to /files" });
+    expect(opts.additionalDirectories).toEqual(["/files"]);
+  });
+
+  it("leaves systemPrompt and additionalDirectories unset when not provided (or empty)", () => {
+    // Without the hint the SDK must keep its default prompt behaviour.
+    mockState.lastQuery = new MockQuery();
+    const adapter = new SdkClaudeAdapter("files-sdk-none");
+    adapter.attachSdk({ additionalDirectories: [] });
+    const opts = mockState.lastParams?.options ?? {};
+    expect(opts).not.toHaveProperty("systemPrompt");
+    expect(opts).not.toHaveProperty("additionalDirectories");
+  });
+});

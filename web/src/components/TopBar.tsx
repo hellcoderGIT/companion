@@ -4,6 +4,7 @@ import { parseHash } from "../utils/routing.js";
 import { AiValidationToggle } from "./AiValidationToggle.js";
 import { ExportMenu } from "./ExportMenu.js";
 import { ViewModeToggle } from "./ViewModeToggle.js";
+import { SessionFilesButton } from "./SessionFilesButton.js";
 
 type WorkspaceTab = "chat" | "diff";
 
@@ -90,7 +91,7 @@ export function TopBar() {
           <div className="flex-1 flex items-center justify-start md:justify-center gap-0.5 min-w-0 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
               <button
                 onClick={() => activateWorkspaceTab("chat")}
-                className={`h-full px-3 text-[12px] font-medium transition-colors cursor-pointer flex items-center gap-1.5 border-b-[1.5px] shrink-0 ${
+                className={`h-full px-2 sm:px-3 text-[12px] font-medium transition-colors cursor-pointer flex items-center gap-1.5 border-b-[1.5px] shrink-0 ${
                   activeTab === "chat"
                     ? "text-cc-fg border-cc-primary"
                     : "text-cc-muted hover:text-cc-fg border-transparent"
@@ -111,7 +112,7 @@ export function TopBar() {
               </button>
               <button
                 onClick={() => activateWorkspaceTab("diff")}
-                className={`h-full px-3 text-[12px] font-medium transition-colors cursor-pointer flex items-center gap-1.5 border-b-[1.5px] shrink-0 ${
+                className={`h-full px-2 sm:px-3 text-[12px] font-medium transition-colors cursor-pointer flex items-center gap-1.5 border-b-[1.5px] shrink-0 ${
                   activeTab === "diff"
                     ? "text-cc-fg border-cc-primary"
                     : "text-cc-muted hover:text-cc-fg border-transparent"
@@ -125,10 +126,14 @@ export function TopBar() {
                   </span>
                 )}
               </button>
+              {currentSessionId && <SessionFilesButton sessionId={currentSessionId} />}
           </div>
         )}
 
-        <div className="flex items-center gap-0.5 shrink-0">
+        <div className="flex items-center sm:gap-0.5 shrink-0">
+          {showWorkspaceControls && currentSessionId && (
+            <SessionFilesButton sessionId={currentSessionId} variant="icon" />
+          )}
           {showWorkspaceControls && currentSessionId && (
             <AiValidationToggle sessionId={currentSessionId} />
           )}

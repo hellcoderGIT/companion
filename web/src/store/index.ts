@@ -8,6 +8,7 @@ import { createUiSlice, type UiSlice, getInitialDiffBase } from "./ui-slice.js";
 import { createTerminalSlice, type TerminalSlice, getInitialQuickTerminalPlacement } from "./terminal-slice.js";
 import { createUpdatesSlice, type UpdatesSlice } from "./updates-slice.js";
 import { createMagicUiSlice, type MagicUiSlice } from "./magic-ui-slice.js";
+import { createSessionFilesSlice, type SessionFilesSlice } from "./session-files-slice.js";
 
 export type AppState = AuthSlice &
   SessionsSlice &
@@ -17,7 +18,8 @@ export type AppState = AuthSlice &
   UiSlice &
   TerminalSlice &
   UpdatesSlice &
-  MagicUiSlice & {
+  MagicUiSlice &
+  SessionFilesSlice & {
     reset: () => void;
   };
 
@@ -31,6 +33,7 @@ export const useStore = create<AppState>((...args) => ({
   ...createTerminalSlice(...args),
   ...createUpdatesSlice(...args),
   ...createMagicUiSlice(...args),
+  ...createSessionFilesSlice(...args),
 
   reset: () => {
     const [set] = args;
@@ -59,6 +62,11 @@ export const useStore = create<AppState>((...args) => ({
       aiResolvedPermissions: new Map(),
       // MagicUI
       magicUiState: new Map(),
+      // Session files
+      sessionFiles: new Map(),
+      seenSessionFiles: new Map(),
+      filePreview: null,
+      filesSheetOpen: false,
       // Tasks
       sessionTasks: new Map(),
       changedFilesTick: new Map(),

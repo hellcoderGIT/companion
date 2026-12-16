@@ -1,5 +1,6 @@
 import type { SdkSessionInfo } from "./types.js";
 import type { ContentBlock } from "./types.js";
+import type { SessionFileEntry } from "../server/session-files.js";
 import { captureEvent, captureException } from "./analytics.js";
 
 const BASE = "/api";
@@ -1023,7 +1024,67 @@ export async function verifyAuthToken(token: string): Promise<boolean> {
   }
 }
 
+// ─── Session files ──────────────────────────────────────────────────────────
+
+export type { SessionFileEntry, SessionFileKind } from "../server/session-files.js";
+
+/**
+ * URL of a session file's raw bytes. Path-based (not ?path=) so relative links
+ * inside an HTML report resolve to sibling files. `download` forces
+ * Content-Disposition: attachment.
+ */
+export function sessionFileUrl(sessionId: string, path: string, opts: { download?: boolean } = {}): string {
+  const encoded = path.split("/").map(encodeURIComponent).join("/");
+  return `${BASE}/sessions/${encodeURIComponent(sessionId)}/files/raw/${encoded}${opts.download ? "?download=1" : ""}`;
+}
+
+let fileAuthCookiePromise: Promise<void> | null = null;
+
+/**
+ * <img>, <iframe>, <video> and new-tab links can't send the Authorization
+ * header, so file URLs rely on the httpOnly companion_auth cookie. That cookie
+ * is only set at login; sessions that logged in before it existed (or whose
+ * cookie expired) wouldn't have it. Re-verifying the stored token once per page
+ * load refreshes it. Localhost needs nothing (auth bypass).
+ */
+export function ensureFileAuthCookie(): Promise<void> {
+  if (!fileAuthCookiePromise) {
+    const token = typeof window !== "undefined" ? localStorage.getItem(AUTH_STORAGE_KEY) : null;
+    fileAuthCookiePromise = token ? verifyAuthToken(token).then(() => undefined) : Promise.resolve();
+  }
+  return fileAuthCookiePromise;
+}
+
+/** Fetch a session file as text (optionally only the first `maxBytes`). */
+export async function fetchSessionFileText(
+  sessionId: string,
+  path: string,
+  opts: { maxBytes?: number } = {},
+): Promise<{ text: string; truncated: boolean }> {
+  const headers: Record<string, string> = { ...getAuthHeaders() };
+  if (opts.maxBytes) headers.Range = `bytes=0-${opts.maxBytes - 1}`;
+  const res = await fetch(sessionFileUrl(sessionId, path), { headers });
+  if (!res.ok && res.status !== 206) {
+    handle401(res.status);
+    const err = await res.json().catch(() => ({ error: res.statusText }));
+    throw new Error((err as { error?: string }).error || res.statusText);
+  }
+  const text = await res.text();
+  // "bytes 0-2097151/9000000" → truncated when the served range ends before
+  // the total. (Compare byte offsets, not text.length: UTF-16 code units ≠ bytes.)
+  const m = /bytes\s+\d+-(\d+)\/(\d+)/.exec(res.headers.get("Content-Range") ?? "");
+  const truncated = res.status === 206 && !!m && Number(m[1]) + 1 < Number(m[2]);
+  return { text, truncated };
+}
+
 export const api = {
+  listSessionFiles: (sessionId: string) =>
+    get<{ enabled: boolean; files: SessionFileEntry[] }>(`/sessions/${encodeURIComponent(sessionId)}/files`),
+  deleteSessionFile: (sessionId: string, path: string) =>
+    del<{ ok: boolean; files: SessionFileEntry[] }>(
+      `/sessions/${encodeURIComponent(sessionId)}/files?path=${encodeURIComponent(path)}`,
+    ),
+
   // Auth
   getAuthQr: () =>
     get<{ qrCodes: { label: string; url: string; qrDataUrl: string }[] }>("/auth/qr"),
