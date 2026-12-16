@@ -24,7 +24,7 @@ jobs:
 
       - name: Install dependencies
         working-directory: web
-        run: bun install
+        run: bun install --frozen-lockfile
 
       - name: Typecheck
         working-directory: web
@@ -74,7 +74,7 @@ jobs:
 
       - name: Install dependencies
         working-directory: web
-        run: bun install
+        run: bun install --frozen-lockfile
 
       - name: Build frontend
         working-directory: web

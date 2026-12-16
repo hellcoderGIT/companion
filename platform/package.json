@@ -21,7 +21,7 @@
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "drizzle-orm": "^0.45.4",
-    "hono": "^4.13.27",
+    "hono": "^4.13.16",
     "lucide-react": "^0.575.0",
     "drizzle-kit": "^0.31.11",
     "postgres": "^3.4.8",

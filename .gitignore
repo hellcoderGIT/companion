@@ -5,6 +5,11 @@ dist/
 bun.lockb
 bun.lock
 package-lock.json
+# The shipped app and the CI-tested platform commit their lockfiles so CI
+# and release builds install exactly what was reviewed (bun install
+# --frozen-lockfile). Dependabot keeps them current.
+!web/bun.lock
+!platform/bun.lock
 test-live.ts
 web/dist/
 .env
