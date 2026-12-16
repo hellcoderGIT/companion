@@ -14,7 +14,7 @@
 
 ## Quick start
 
-**Requirements:** [Bun](https://bun.sh) + [Claude Code](https://docs.anthropic.com/en/docs/claude-code) and/or [Codex](https://github.com/openai/codex) CLI.
+**Requirements:** [Bun](https://bun.sh) 1.4.5+ + [Claude Code](https://docs.anthropic.com/en/docs/claude-code) and/or [Codex](https://github.com/openai/codex) CLI. (Older Bun releases can drop running sessions with "CLI disconnected"; the server warns at startup.)
 
 ### Try it instantly
 

@@ -33,11 +33,20 @@ const mockCountDescendants = vi.hoisted(() => vi.fn(() => 0));
 const mockGetDescendants = vi.hoisted(() =>
   vi.fn((): { pid: number; comm?: string; state?: string }[] => []),
 );
-vi.mock("./proc-diagnostics.js", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("./proc-diagnostics.js")>()),
-  countDescendants: mockCountDescendants,
-  getDescendants: mockGetDescendants,
-}));
+// stdoutFdOpen can be forced per test to drive the "CLI still holds its stdout"
+// (reader-side EOF) attribution. undefined = use the real /proc probe, which is
+// what every other test relies on.
+const stdoutFdOverride = vi.hoisted(() => ({ value: undefined as boolean | null | undefined }));
+vi.mock("./proc-diagnostics.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./proc-diagnostics.js")>();
+  return {
+    ...actual,
+    countDescendants: mockCountDescendants,
+    getDescendants: mockGetDescendants,
+    stdoutFdOpen: (pid: number | undefined | null) =>
+      stdoutFdOverride.value !== undefined ? stdoutFdOverride.value : actual.stdoutFdOpen(pid),
+  };
+});
 
 // Settings are stubbed so the wedge-kill and silence-probe switches can be
 // driven per test. Both default to enabled, matching production.
@@ -57,6 +66,7 @@ vi.mock("./settings-manager.js", () => ({
 import { ClaudeAdapter } from "./claude-adapter.js";
 import type { BrowserIncomingMessage } from "./session-types.js";
 import { log } from "./logger.js";
+import { currentBunVersion, hasSpuriousStdoutEofBug } from "./bun-runtime.js";
 
 // ─── Mock socket factory ────────────────────────────────────────────────────
 
@@ -2336,6 +2346,71 @@ describe("orphaned descendant reaping", () => {
 
     expect(proc.kill).toHaveBeenCalled();
     expect(signalled).toEqual([]);
+  });
+});
+
+/**
+ * Reader-side EOF attribution.
+ *
+ * When our stdout reader reports EOF while the CLI still holds its stdout open,
+ * the EOF cannot have come from the CLI (a stream socket only EOFs once the
+ * peer closes or shuts down). Kernel tracing pinned this on Bun < 1.4.5, which
+ * resolves the reader with `done` on a socket that is still open. The warning
+ * must name the runtime so production counts can be split by Bun version.
+ */
+describe("reader-side EOF attribution", () => {
+  let warnSpy: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    warnSpy = vi.spyOn(log, "warn").mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    stdoutFdOverride.value = undefined;
+    warnSpy.mockRestore();
+    vi.useRealTimers();
+  });
+
+  const readerSideWarning = () =>
+    warnSpy.mock.calls.find((c: unknown[]) => String(c[1]).includes("EOF was reader-side"));
+
+  it("tags the warning with the Bun version and whether it is a known-bad runtime", async () => {
+    // The CLI's fd 1 is still open when the reader sees EOF: provably synthetic.
+    vi.useFakeTimers();
+    stdoutFdOverride.value = true;
+    const adapter = new ClaudeAdapter("reader-side-session");
+    const { proc, endStdout } = createMockProc();
+    adapter.attachStdio(proc);
+
+    endStdout();
+    await vi.advanceTimersByTimeAsync(11_000);
+
+    const call = readerSideWarning();
+    expect(call).toBeDefined();
+    // Compare against the module itself so the test holds under any runtime
+    // (vitest runs on Node, where there is no Bun version at all).
+    expect(call?.[2]).toEqual({
+      sessionId: "reader-side-session",
+      pid: 4242,
+      bun: currentBunVersion(),
+      knownBunBug: hasSpuriousStdoutEofBug(currentBunVersion()),
+    });
+    // Attribution is diagnostics only: the dead transport is still recovered.
+    expect(proc.kill).toHaveBeenCalled();
+  });
+
+  it("stays silent when the CLI really closed its stdout", async () => {
+    // A genuine EOF (fd 1 gone) is the CLI's doing, not a runtime bug.
+    vi.useFakeTimers();
+    stdoutFdOverride.value = false;
+    const adapter = new ClaudeAdapter("real-eof-session");
+    const { proc, endStdout } = createMockProc();
+    adapter.attachStdio(proc);
+
+    endStdout();
+    await vi.advanceTimersByTimeAsync(11_000);
+
+    expect(readerSideWarning()).toBeUndefined();
   });
 });
 

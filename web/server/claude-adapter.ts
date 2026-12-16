@@ -49,6 +49,7 @@ import type { PendingControlRequest } from "./ws-bridge-types.js";
 import type { RecorderManager } from "./recorder.js";
 import { captureProcState, hasLiveDescendants, countDescendants, getDescendants, stdoutFdOpen, type ProcDescendant } from "./proc-diagnostics.js";
 import { getSettings } from "./settings-manager.js";
+import { currentBunVersion, hasSpuriousStdoutEofBug } from "./bun-runtime.js";
 import { parseNDJSON, isDuplicateCLIMessage } from "./ws-bridge-cli-ingest.js";
 import type { CLIDedupState } from "./ws-bridge-cli-ingest.js";
 import { reportProtocolDrift } from "./protocol-monitor.js";
@@ -655,13 +656,18 @@ export class ClaudeAdapter implements IBackendAdapter {
 
   /**
    * Called on the kill path when the stdout-fd probe says the CLI still holds
-   * its stdout open. A pipe cannot EOF at the read end while a write end is
-   * open, so this state proves the "EOF" was synthetic on OUR side (Bun
-   * subprocess-stream teardown), not the CLI closing its output. The process
-   * is still killed — the stream cannot be re-attached, and an unkilled live
-   * PID blocks `handleAutoRelaunch`'s liveness guard, wedging recovery — but
-   * the warning attributes the root cause so these events can be counted and
-   * the reader-side failure fixed where it lives.
+   * its stdout open. Bun's stdio is a unix socketpair, and a stream socket
+   * cannot EOF at our end while the CLI's end is open (the CLI never calls
+   * shutdown on it), so this state proves the "EOF" was synthetic on OUR side,
+   * not the CLI closing its output. The process is still killed — the stream
+   * cannot be re-attached, and an unkilled live PID blocks
+   * `handleAutoRelaunch`'s liveness guard, wedging recovery — but the warning
+   * attributes the root cause so these events can be counted.
+   *
+   * Root cause, confirmed with kernel tracing: Bun < 1.4.5 resolves the stdout
+   * reader with `done` while the socket is still open and readable, typically
+   * while other short-lived children are being reaped (see bun-runtime.ts).
+   * The runtime version is logged so the count can be split by it.
    */
   private warnIfReaderSideEof(
     cliStdoutOpen: boolean | null,
@@ -677,6 +683,8 @@ export class ClaudeAdapter implements IBackendAdapter {
       {
         sessionId: this.sessionId,
         pid,
+        bun: currentBunVersion(),
+        knownBunBug: hasSpuriousStdoutEofBug(currentBunVersion()),
       },
     );
   }
