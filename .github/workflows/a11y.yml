@@ -6,11 +6,15 @@ on:
   pull_request:
     branches: [main]
 
+# Read-only token: these jobs only check out code and run tests.
+permissions:
+  contents: read
+
 jobs:
   a11y:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
