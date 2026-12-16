@@ -19,12 +19,16 @@ const mockCustomersCreate = vi.fn();
 const mockWebhooksConstructEvent = vi.fn();
 
 vi.mock("stripe", () => {
-  const MockStripe = vi.fn().mockImplementation(() => ({
-    checkout: { sessions: { create: mockCheckoutSessionsCreate } },
-    billingPortal: { sessions: { create: mockBillingPortalSessionsCreate } },
-    customers: { create: mockCustomersCreate },
-    webhooks: { constructEvent: mockWebhooksConstructEvent },
-  }));
+  // Stripe is called with `new`, and since vitest 4 an arrow-function mock
+  // implementation cannot be constructed, so this uses a `function`.
+  const MockStripe = vi.fn().mockImplementation(function () {
+    return {
+      checkout: { sessions: { create: mockCheckoutSessionsCreate } },
+      billingPortal: { sessions: { create: mockBillingPortalSessionsCreate } },
+      customers: { create: mockCustomersCreate },
+      webhooks: { constructEvent: mockWebhooksConstructEvent },
+    };
+  });
   return { default: MockStripe };
 });
 

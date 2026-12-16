@@ -40,10 +40,12 @@ vi.mock("better-auth", () => ({
 const mockResendSend = vi.fn(async () => ({ data: { id: "mock-id" }, error: null }));
 
 // Mock Resend to avoid real API calls.
+// Resend is called with `new`, and since vitest 4 an arrow-function mock
+// implementation cannot be constructed, so this uses a `function`.
 vi.mock("resend", () => ({
-  Resend: vi.fn(() => ({
-    emails: { send: mockResendSend },
-  })),
+  Resend: vi.fn(function () {
+    return { emails: { send: mockResendSend } };
+  }),
 }));
 
 async function freshImport() {
