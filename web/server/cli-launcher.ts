@@ -746,6 +746,10 @@ export class CliLauncher {
       spawnEnv = {
         ...process.env,
         CLAUDECODE: undefined,
+        // Never inherit the files folder of a session this server runs inside
+        // (dev servers started by an agent): it would point every child at
+        // the parent's folder. options.env re-adds this session's own value.
+        [SESSION_FILES_ENV_VAR]: undefined,
         ...options.env,
         PATH: getEnrichedPath(),
       };
@@ -1003,6 +1007,10 @@ export class CliLauncher {
       spawnEnv = {
         ...process.env,
         CLAUDECODE: undefined,
+        // Never inherit the files folder of a session this server runs inside
+        // (dev servers started by an agent): it would point every child at
+        // the parent's folder. options.env re-adds this session's own value.
+        [SESSION_FILES_ENV_VAR]: undefined,
         ...options.env,
         CODEX_HOME: codexHome,
         PATH: spawnPath,
@@ -1243,6 +1251,10 @@ export class CliLauncher {
       spawnEnv = {
         ...process.env,
         CLAUDECODE: undefined,
+        // Never inherit the files folder of a session this server runs inside
+        // (dev servers started by an agent): it would point every child at
+        // the parent's folder. options.env re-adds this session's own value.
+        [SESSION_FILES_ENV_VAR]: undefined,
         ...options.env,
         CODEX_HOME: codexHome,
         PATH: spawnPath,

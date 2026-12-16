@@ -1731,6 +1731,28 @@ describe("session files wiring", () => {
     expect(existsSync(join(sessionFilesRoot, "files-off"))).toBe(false);
   });
 
+  it("Claude: never inherits the server's own COMPANION_FILES_DIR", () => {
+    // A Companion server started from inside a Companion session (agents run
+    // dev servers this way) has the PARENT session's folder in process.env.
+    // Spreading process.env into the child env would hand every child that
+    // folder, so it must be dropped: disabled -> unset, enabled -> own folder.
+    vi.stubEnv("COMPANION_FILES_DIR", "/parent/session-files/parent-id");
+    try {
+      process.env.COMPANION_SESSION_FILES = "0";
+      launcher.launch({ cwd: "/tmp/project", sessionId: "files-inherit-off" });
+      expect(mockSpawn.mock.calls[0][1].env.COMPANION_FILES_DIR).toBeUndefined();
+
+      delete process.env.COMPANION_SESSION_FILES;
+      mockSpawn.mockReturnValueOnce(createMockProc(4242));
+      launcher.launch({ cwd: "/tmp/project", sessionId: "files-inherit-on" });
+      expect(mockSpawn.mock.calls[1][1].env.COMPANION_FILES_DIR).toBe(
+        join(sessionFilesRoot, "files-inherit-on"),
+      );
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("Claude in Docker without a files mount: no --add-dir, no env, no prompt", () => {
     // Containers created before the feature have no bind mount, so a host
     // path would be meaningless inside them.
@@ -1814,6 +1836,26 @@ describe("session files wiring", () => {
     const [, options] = mockSpawn.mock.calls[0];
     expect(options.env.COMPANION_FILES_DIR).toBeUndefined();
     expect(getAdapter().options.systemPrompt).toBe("Linear issue ENG-2");
+  });
+
+  it("Codex: never inherits the server's own COMPANION_FILES_DIR when disabled", () => {
+    // Same leak as the Claude case: the parent session's folder must not
+    // reach a Codex child through the spread process.env.
+    vi.stubEnv("COMPANION_FILES_DIR", "/parent/session-files/parent-id");
+    try {
+      process.env.COMPANION_SESSION_FILES = "0";
+      mockResolveBinary.mockReturnValue("/opt/fake/codex");
+      mockSpawn.mockReturnValueOnce(createMockCodexProc());
+      launcher.launch({
+        backendType: "codex",
+        cwd: "/tmp/project",
+        sessionId: "files-codex-inherit",
+        codexSandbox: "danger-full-access",
+      });
+      expect(mockSpawn.mock.calls[0][1].env.COMPANION_FILES_DIR).toBeUndefined();
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("SDK transport: passes appendSystemPrompt, additionalDirectories and the env var", () => {

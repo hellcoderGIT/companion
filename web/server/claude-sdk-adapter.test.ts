@@ -140,6 +140,31 @@ describe("SdkClaudeAdapter", () => {
     expect((opts.env as Record<string, string>).PATH).toBeDefined();
   });
 
+  it("drops an inherited COMPANION_FILES_DIR but keeps the session's own", () => {
+    // A server started inside a Companion session inherits that session's
+    // files folder; the SDK-spawned CLI must not get it. The launcher passes
+    // this session's own folder through options.env, which must win.
+    vi.stubEnv("COMPANION_FILES_DIR", "/parent/session-files/parent-id");
+    try {
+      makeAdapter();
+      const inherited = mockState.lastParams?.options?.env as Record<string, string>;
+      expect(inherited.COMPANION_FILES_DIR).toBeUndefined();
+      expect(inherited.PATH).toBeDefined();
+
+      const own = new SdkClaudeAdapter("own-files-session");
+      own.attachSdk({
+        model: "claude-opus-5",
+        permissionMode: "bypassPermissions",
+        cwd: "/tmp",
+        env: { COMPANION_FILES_DIR: "/home/me/.companion/session-files/own" },
+      });
+      const env = mockState.lastParams?.options?.env as Record<string, string>;
+      expect(env.COMPANION_FILES_DIR).toBe("/home/me/.companion/session-files/own");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("forwards user messages into the SDK input stream", async () => {
     const { adapter } = makeAdapter();
     adapter.send({
