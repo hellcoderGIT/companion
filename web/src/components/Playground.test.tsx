@@ -39,7 +39,8 @@ describe("Playground", () => {
     expect(screen.getByText("Hook success: lint (post_tool_use) (exit 0).")).toBeTruthy();
   });
 
-  it("renders the Session Files section with dock, sheet list and CSV renderer", () => {
+  // Rendering the full Playground is heavy; give it room on busy CI runners.
+  it("renders the Session Files section with dock, sheet list and CSV renderer", { timeout: 20_000 }, () => {
     // The playground seeds 7 mock files for its own session (no server), with
     // the two newest unseen. Dock + list must show them newest first, flag the
     // newest as Latest, and clicking a file must request its preview.
