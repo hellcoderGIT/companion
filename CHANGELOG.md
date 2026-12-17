@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.128.1](https://github.com/hellcoderGIT/companion/compare/companion-v0.128.0...companion-v0.128.1) (2026-12-17)
+
+
+### Bug Fixes
+
+* **deps:** security audit — patched runtime floors, lean installs, lockfiles, toolchain upgrades ([#151](https://github.com/hellcoderGIT/companion/issues/151)) ([e7b6239](https://github.com/hellcoderGIT/companion/commit/e7b62397990cd74434f07d85b8f196e6fa49b845))
+
 ## [0.128.0](https://github.com/hellcoderGIT/companion/compare/companion-v0.127.1...companion-v0.128.0) (2026-12-17)
 
 
