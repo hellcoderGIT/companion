@@ -5,9 +5,9 @@ This file provides guidance to Claude Code & Codex when working with code in thi
 ## What This Is
 
 The Companion — a web UI for Claude Code & Codex. 
-It drives the Claude Code CLI over its `stream-json` stdio protocol to provide a browser-based interface for running multiple sessions with streaming, tool call visibility, and permission control.
+It drives the Claude Code CLI through Anthropic's official Agent SDK (`@anthropic-ai/claude-agent-sdk`) to provide a browser-based interface for running multiple sessions with streaming, tool call visibility, and permission control.
 
-> **Transport note.** The project originally reverse-engineered the undocumented `--sdk-url` WebSocket protocol, where the CLI dialled back into the server. That path is **legacy**: CLI 2.1.121 added a host allowlist that rejects non-Anthropic `--sdk-url` targets, and 2.1.170 added a worker-registration handshake. The supported transport is now stdio, where the server owns the child process and bridges its pipes. See `claude-adapter.ts` (`transportKind`) for the authoritative answer — not this file. The legacy WebSocket path still exists behind the binary patcher (`claude-patcher.ts`, `claude-versions.ts`, `cli-ingress-server.ts`).
+> **Transport note.** Claude sessions run over the **Agent SDK** by default (`settings.claudeTransport: "sdk"`, `claude-sdk-adapter.ts`). The SDK spawns the CLI and exchanges the same `stream-json` frames, so the bridge and frontend see identical traffic. The opt-out (`claudeTransport: "stdio"`) is companion's own stdio bridge, where the server spawns `claude --print --input-format stream-json …` and bridges its pipes (`ClaudeAdapter.attachStdio`). Containerized sessions always use the stdio bridge, because the SDK cannot `docker exec`. Both are server-owned transports: the server owns the process, and on restart nothing can be reattached. The project originally reverse-engineered the undocumented `--sdk-url` WebSocket protocol, where the CLI dialled back into the server. That path is **legacy**: CLI 2.1.121 added a host allowlist that rejects non-Anthropic `--sdk-url` targets, and 2.1.170 added a worker-registration handshake. It still exists behind the binary patcher (`claude-patcher.ts`, `claude-versions.ts`, `cli-ingress-server.ts`). See `claude-adapter.ts` (`transportKind`: `"sdk"` | `"stdio"` | `"websocket"`) for the authoritative answer — not this file.
 
 ## Development Commands
 
@@ -67,17 +67,17 @@ All UI components used in the message/chat flow **must** be represented in the P
 ### Data Flow
 
 ```
-Browser (React) ←→ WebSocket ←→ Hono Server (Bun) ←→ stdin/stdout (stream-json) ←→ Claude Code CLI
-     :5174           /ws/browser/:id          :3456          ClaudeAdapter              (child process)
+Browser (React) ←→ WebSocket ←→ Hono Server (Bun) ←→ Agent SDK query() (stream-json) ←→ Claude Code CLI
+     :5174           /ws/browser/:id          :3456       SdkClaudeAdapter                  (child process)
+                                                     (opt-out: stdin/stdout, ClaudeAdapter)
 ```
 
 1. Browser sends a "create session" REST call to the server
-2. Server spawns the CLI as a subprocess and keeps its stdin/stdout pipes:
-   `claude --print --input-format stream-json --output-format stream-json --include-partial-messages --verbose --permission-prompt-tool stdio`
-   (plus `--model`, `--effort`, `--permission-mode`, `--resume` as applicable)
-3. `ClaudeAdapter.attachStdio()` bridges NDJSON frames over those pipes — the CLI never dials back in
+2. Default (Agent SDK): `SdkClaudeAdapter.attachSdk()` starts an SDK `query()` with a streaming input queue. The SDK spawns the same `claude` binary (`--model`, `--effort`, `--permission-mode`, `resume` as applicable).
+   Opt-out (stdio): the server spawns `claude --print --input-format stream-json --output-format stream-json --include-partial-messages --verbose --permission-prompt-tool stdio` and `ClaudeAdapter.attachStdio()` bridges NDJSON over its pipes. Either way, the CLI never dials back in.
+3. The SDK's messages are the CLI's stream-json frames, so both adapters feed the same message handling (`handleRawMessage`)
 4. Server relays between the adapter and the browser WebSocket
-5. Tool calls arrive as `control_request` (subtype `can_use_tool`) — browser renders approval UI, server relays `control_response` back. `--permission-prompt-tool stdio` is what routes them over the same pipes, enabled by the adapter's one-time `initialize` handshake
+5. Tool calls reach the browser as `control_request` (subtype `can_use_tool`), the browser renders the approval UI, and the server relays the `control_response` back. On the SDK path the adapter re-synthesizes these frames from the SDK's `canUseTool` callback. On the stdio path, `--permission-prompt-tool stdio` plus the adapter's one-time `initialize` handshake route them over the pipes.
 
 Codex uses a different backend: `codex app-server` speaking JSON-RPC, either over a WebSocket (`--listen`) or over stdio.
 

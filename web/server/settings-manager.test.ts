@@ -58,7 +58,7 @@ describe("settings-manager", () => {
       keepaliveDetachedSessions: false,
       wedgeKillEnabled: true,
       silenceProbeEnabled: true,
-  claudeTransport: "stdio",
+      claudeTransport: "sdk",
       cliBridgeMode: "loopback",
       claudeBridgeMode: "none",
       claudeBridgeIngressUrl: "",
@@ -128,7 +128,7 @@ describe("settings-manager", () => {
       keepaliveDetachedSessions: false,
       wedgeKillEnabled: true,
       silenceProbeEnabled: true,
-  claudeTransport: "stdio",
+      claudeTransport: "sdk",
       cliBridgeMode: "loopback",
       claudeBridgeMode: "none",
       claudeBridgeIngressUrl: "",
@@ -224,7 +224,7 @@ describe("settings-manager", () => {
       keepaliveDetachedSessions: false,
       wedgeKillEnabled: true,
       silenceProbeEnabled: true,
-  claudeTransport: "stdio",
+      claudeTransport: "sdk",
       cliBridgeMode: "loopback",
       claudeBridgeMode: "none",
       claudeBridgeIngressUrl: "",
@@ -320,21 +320,36 @@ describe("settings-manager", () => {
     expect(updated.publicUrl).toBe("https://example.com");
   });
 
-  // claudeTransport selects which layer drives Claude sessions (stdio bridge
-  // vs Agent SDK). It must default to "stdio", persist a valid "sdk" value,
-  // and normalize anything invalid back to "stdio" so a corrupt settings file
-  // can never strand sessions on a nonexistent transport.
-  it("defaults claudeTransport to stdio and persists sdk", () => {
-    expect(getSettings().claudeTransport).toBe("stdio");
-    const updated = updateSettings({ claudeTransport: "sdk" });
-    expect(updated.claudeTransport).toBe("sdk");
+  // claudeTransport selects which layer drives Claude sessions (Agent SDK vs
+  // companion's stdio bridge). It must default to "sdk", persist an explicit
+  // "stdio" opt-out, and normalize anything invalid to the default "sdk" so a
+  // corrupt settings file can never strand sessions on a nonexistent transport.
+  it("defaults claudeTransport to sdk and persists the stdio opt-out", () => {
+    expect(getSettings().claudeTransport).toBe("sdk");
+    const updated = updateSettings({ claudeTransport: "stdio" });
+    expect(updated.claudeTransport).toBe("stdio");
     // Survives an unrelated update.
-    expect(updateSettings({ anthropicModel: "claude-haiku-3" }).claudeTransport).toBe("sdk");
+    expect(updateSettings({ anthropicModel: "claude-haiku-3" }).claudeTransport).toBe("stdio");
   });
 
-  it("normalizes an invalid claudeTransport value from disk to stdio", () => {
-    writeFileSync(settingsPath, JSON.stringify({ claudeTransport: "warp-drive" }));
+  it("keeps an explicit stdio opt-out from disk", () => {
+    // Installs that deliberately chose the stdio bridge keep it after upgrade.
+    writeFileSync(settingsPath, JSON.stringify({ claudeTransport: "stdio" }));
     _resetForTest(settingsPath);
     expect(getSettings().claudeTransport).toBe("stdio");
+  });
+
+  it("uses sdk for a settings file without the key (existing installs)", () => {
+    // Existing installs that never touched the toggle have no key on disk;
+    // they move to the SDK default on upgrade.
+    writeFileSync(settingsPath, JSON.stringify({ anthropicModel: "claude-haiku-3" }));
+    _resetForTest(settingsPath);
+    expect(getSettings().claudeTransport).toBe("sdk");
+  });
+
+  it("normalizes an invalid claudeTransport value from disk to sdk", () => {
+    writeFileSync(settingsPath, JSON.stringify({ claudeTransport: "warp-drive" }));
+    _resetForTest(settingsPath);
+    expect(getSettings().claudeTransport).toBe("sdk");
   });
 });

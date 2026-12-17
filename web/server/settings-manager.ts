@@ -200,7 +200,7 @@ let settings: CompanionSettings = {
   keepaliveDetachedSessions: false,
   wedgeKillEnabled: true,
   silenceProbeEnabled: true,
-  claudeTransport: "stdio",
+  claudeTransport: "sdk",
   cliBridgeMode: "loopback",
   claudeBridgeMode: "none",
   claudeBridgeIngressUrl: "",
@@ -260,7 +260,8 @@ function normalize(raw: Partial<CompanionSettings> | null | undefined): Companio
     keepaliveDetachedSessions: typeof raw?.keepaliveDetachedSessions === "boolean" ? raw.keepaliveDetachedSessions : false,
     wedgeKillEnabled: typeof raw?.wedgeKillEnabled === "boolean" ? raw.wedgeKillEnabled : true,
     silenceProbeEnabled: typeof raw?.silenceProbeEnabled === "boolean" ? raw.silenceProbeEnabled : true,
-    claudeTransport: raw?.claudeTransport === "sdk" ? "sdk" : "stdio",
+    // The Agent SDK is the default; only an explicit "stdio" opts out.
+    claudeTransport: raw?.claudeTransport === "stdio" ? "stdio" : "sdk",
     cliBridgeMode: raw?.cliBridgeMode === "jsonHandoff" ? "jsonHandoff" : "loopback",
     claudeBridgeMode: raw?.claudeBridgeMode === "patched" ? "patched" : "none",
     claudeBridgeIngressUrl: typeof raw?.claudeBridgeIngressUrl === "string" ? raw.claudeBridgeIngressUrl : "",

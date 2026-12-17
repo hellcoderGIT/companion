@@ -54,7 +54,7 @@ export function SettingsPage({ embedded = false }: SettingsPageProps) {
   const [proactiveKeepaliveEnabled, setProactiveKeepaliveEnabled] = useState(true);
   const [wedgeKillEnabled, setWedgeKillEnabled] = useState(true);
   const [silenceProbeEnabled, setSilenceProbeEnabled] = useState(true);
-  const [claudeTransport, setClaudeTransport] = useState<"stdio" | "sdk">("stdio");
+  const [claudeTransport, setClaudeTransport] = useState<"stdio" | "sdk">("sdk");
   const [cliBridgeMode, setCliBridgeMode] = useState<"loopback" | "jsonHandoff">("loopback");
   const [checkingUpdates, setCheckingUpdates] = useState(false);
   const [updatingApp, setUpdatingApp] = useState(false);
@@ -551,7 +551,7 @@ export function SettingsPage({ embedded = false }: SettingsPageProps) {
                     type="button"
                     role="switch"
                     aria-checked={claudeTransport === "sdk"}
-                    aria-label="Use Agent SDK transport (experimental)"
+                    aria-label="Use Agent SDK transport"
                     onClick={async () => {
                       const next = claudeTransport === "sdk" ? "stdio" : "sdk";
                       const prev = claudeTransport;
@@ -564,16 +564,16 @@ export function SettingsPage({ embedded = false }: SettingsPageProps) {
                     }}
                     className="w-full flex items-center justify-between px-3 py-3 min-h-[44px] rounded-lg text-sm bg-cc-hover text-cc-fg hover:bg-cc-active transition-colors cursor-pointer"
                   >
-                    <span>Use Agent SDK transport (experimental)</span>
+                    <span>Use Agent SDK transport</span>
                     <span className="text-xs text-cc-muted">{claudeTransport === "sdk" ? "SDK" : "stdio"}</span>
                   </button>
                   <p className="mt-1 text-xs text-cc-muted px-1">
-                    Claude Code only — Codex sessions are unaffected. When on, new and reconnected Claude
-                    sessions run through Anthropic&rsquo;s official Agent SDK instead of companion&rsquo;s own
-                    stdio bridge: same <code>claude</code> binary, same subscription login and usage windows,
-                    but the protocol layer is maintained upstream. Applies at launch time, so flip it and hit
-                    Reconnect on a session to migrate it (history is preserved via resume). Containerized
-                    sessions always use the stdio bridge.
+                    Claude Code only — Codex sessions are unaffected. When on (default), Claude sessions run
+                    through Anthropic&rsquo;s official Agent SDK: same <code>claude</code> binary, same
+                    subscription login and usage windows, with the protocol layer maintained upstream. Turn it
+                    off to fall back to companion&rsquo;s own stdio bridge. Applies at launch time, so flip it
+                    and hit Reconnect on a session to migrate it (history is preserved via resume).
+                    Containerized sessions always use the stdio bridge.
                   </p>
                 </div>
               </div>

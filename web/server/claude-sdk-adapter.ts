@@ -22,8 +22,8 @@
  * Because the SDK's message objects ARE the CLI's stream-json frames, the
  * bridge and frontend see byte-identical traffic to the stdio transport.
  *
- * Selection is per spawn: `settings.claudeTransport === "sdk"` (see
- * cli-launcher). Switching the setting and hitting Reconnect migrates a live
+ * Selection is per spawn: `settings.claudeTransport === "sdk"`, the default
+ * (see cli-launcher). Switching the setting and hitting Reconnect migrates a live
  * session between transports via `--resume`.
  */
 import { randomUUID } from "node:crypto";
