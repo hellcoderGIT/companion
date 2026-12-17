@@ -2337,6 +2337,18 @@ describe("session files", () => {
       expect(sessionFileUrl("s1", "a.pdf", { download: true })).toBe("/api/sessions/s1/files/raw/a.pdf?download=1");
       expect(sessionFileUrl("s1", "a.pdf", { download: false })).toBe("/api/sessions/s1/files/raw/a.pdf");
     });
+
+    it("routes absolute paths (files written elsewhere) to the written raw route", async () => {
+      // Written files carry their absolute host path; the leading "/" picks
+      // the route and isn't encoded into the first segment.
+      const { sessionFileUrl } = await import("./api.js");
+      expect(sessionFileUrl("s1", "/home/demo/shop/playground/q4 report.csv")).toBe(
+        "/api/sessions/s1/files/written/raw/home/demo/shop/playground/q4%20report.csv",
+      );
+      expect(sessionFileUrl("s1", "/C:/out/a.csv", { download: true })).toBe(
+        "/api/sessions/s1/files/written/raw/C%3A/out/a.csv?download=1",
+      );
+    });
   });
 
   describe("fetchSessionFileText", () => {

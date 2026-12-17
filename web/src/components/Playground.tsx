@@ -3546,7 +3546,23 @@ function buildMockSessionFiles(now: number): SessionFileEntry[] {
     mockSessionFile("import_inventory.py", "code", "text/x-python", 2_938, now - 21 * min - 25_000),
     mockSessionFile("exports/q3_invoices.pdf", "pdf", "application/pdf", 482_113, now - 3 * 60 * min - 25_000),
     mockSessionFile("exports/catalog_backup.zip", "archive", "application/zip", 7_340_032, now - 26 * 60 * min - 25_000),
+    // Written by the session's tools outside its folder (a gitignored
+    // playground and a folder outside any repo): absolute path, display dir.
+    mockWrittenFile("/home/demo/shop/playground/reorder_list.csv", "playground", "csv", "text/csv", 512, now - 5 * min - 25_000),
+    mockWrittenFile("/home/demo/notes/supplier_contacts.md", "~/notes", "markdown", "text/markdown", 1_877, now - 47 * min - 25_000),
   ];
+}
+
+function mockWrittenFile(
+  path: string,
+  dir: string,
+  kind: SessionFileEntry["kind"],
+  mime: string,
+  size: number,
+  mtime: number,
+): SessionFileEntry {
+  const name = path.split("/").pop() ?? path;
+  return { path, name, dir, size, mtime, kind, mime, origin: "written" };
 }
 
 const MOCK_FILES_CSV = `Title;Author;Copies;Price

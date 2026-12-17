@@ -36,6 +36,7 @@ import { authenticateManagedWebSocket } from "./ws-auth.js";
 import { LinearAgentBridge } from "./linear-agent-bridge.js";
 import { MagicUiWatcherManager } from "./magic-ui-watcher.js";
 import { attachSessionFilesToBus, SessionFilesWatcher } from "./session-files.js";
+import { attachWrittenFilesToBus, listAllSessionFiles } from "./session-written-files.js";
 import { companionBus } from "./event-bus.js";
 import { NoVncProxy } from "./novnc-proxy.js";
 
@@ -88,8 +89,22 @@ void magicUiManager; // owned for process lifetime; bus-driven
 // files folder (see session-files.ts). Bus-driven like MagicUI.
 const sessionFilesWatcher = new SessionFilesWatcher({
   broadcast: (sessionId, files) => wsBridge.sendEphemeralToSession(sessionId, { type: "session_files", files }),
+  // The session folder plus files its tools wrote elsewhere (gitignored or
+  // outside any repo); see session-written-files.ts.
+  list: (sessionId) => listAllSessionFiles(sessionId),
 });
 attachSessionFilesToBus(companionBus, sessionFilesWatcher);
+attachWrittenFilesToBus(companionBus, {
+  context: (sessionId) => {
+    const info = launcher.getSession(sessionId);
+    const container = info?.containerId ? containerManager.getContainer(sessionId) : undefined;
+    return {
+      cwd: info?.cwd,
+      container: container ? { containerCwd: container.containerCwd, hostCwd: container.hostCwd } : undefined,
+    };
+  },
+  onChanged: (sessionId) => sessionFilesWatcher.scheduleRefresh(sessionId),
+});
 
 const orchestrator = new SessionOrchestrator({
   launcher, wsBridge, sessionStore, worktreeTracker,

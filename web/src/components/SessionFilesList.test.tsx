@@ -116,6 +116,66 @@ describe("SessionFilesList", () => {
   }, 15_000);
 });
 
+// ─── Files written elsewhere ────────────────────────────────────────────────
+// The server appends files the session's tools wrote outside its folder
+// (origin "written", absolute path, display location in `dir`).
+
+function written(path: string, dir: string, mtime: number, overrides: Partial<SessionFileEntry> = {}): SessionFileEntry {
+  return { ...file(path, mtime), dir, origin: "written", ...overrides };
+}
+
+const WRITTEN = [
+  written("/home/demo/shop/playground/reorder.csv", "playground", NOW - 120_000, { kind: "csv", mime: "text/csv" }),
+  written("/home/demo/notes/contacts.md", "~/notes", NOW - 7_200_000, { kind: "markdown", mime: "text/markdown" }),
+];
+
+describe("SessionFilesList with files written elsewhere", () => {
+  it("shows them in their own labelled group after the session files", () => {
+    render(<SessionFilesList sessionId="s1" files={[...FILES, ...WRITTEN]} onOpen={vi.fn()} />);
+    const own = screen.getByRole("list", { name: "Session files, newest first" });
+    const group = screen.getByRole("region", { name: /Written elsewhere/ });
+    expect(group).toHaveTextContent("2");
+    const elsewhere = screen.getByRole("list", { name: "Files written elsewhere, newest first" });
+    expect(group).toContainElement(elsewhere);
+    expect(own.compareDocumentPosition(elsewhere) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // Each group has its own Latest tag; previews name the display location.
+    expect(screen.getAllByText("Latest")).toHaveLength(2);
+    expect(screen.getByRole("button", { name: "Preview playground/reorder.csv (latest)" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Preview ~/notes/contacts.md" })).toBeInTheDocument();
+    expect(screen.getByText(/~\/notes\/ · 2\.0 KB/)).toBeInTheDocument();
+  });
+
+  it("shows only the written group when the session folder is empty", () => {
+    render(<SessionFilesList sessionId="s1" files={WRITTEN} onOpen={vi.fn()} />);
+    expect(screen.queryByRole("list", { name: "Session files, newest first" })).not.toBeInTheDocument();
+    expect(screen.getByRole("region", { name: /Written elsewhere/ })).toBeInTheDocument();
+  });
+
+  it("downloads through the written-files route and offers Remove instead of Delete", () => {
+    render(<SessionFilesList sessionId="s1" files={WRITTEN} onOpen={vi.fn()} />);
+    expect(screen.getByRole("link", { name: "Download reorder.csv" })).toHaveAttribute(
+      "href",
+      "/api/sessions/s1/files/written/raw/home/demo/shop/playground/reorder.csv?download=1",
+    );
+    expect(screen.getByRole("button", { name: "Remove reorder.csv from the list" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Delete reorder.csv" })).not.toBeInTheDocument();
+  });
+
+  it("opens a written file like any other", () => {
+    const onOpen = vi.fn();
+    render(<SessionFilesList sessionId="s1" files={WRITTEN} onOpen={onOpen} />);
+    fireEvent.click(screen.getByRole("button", { name: "Preview ~/notes/contacts.md" }));
+    expect(onOpen).toHaveBeenCalledWith(WRITTEN[1]);
+  });
+
+  it("passes axe accessibility checks with both groups", async () => {
+    useStore.setState({ seenSessionFiles: new Map([["s1", {}]]) });
+    const { container } = render(<SessionFilesList sessionId="s1" files={[...FILES, ...WRITTEN]} onOpen={vi.fn()} />);
+    const { axe } = await import("vitest-axe");
+    expect(await axe(container)).toHaveNoViolations();
+  }, 15_000);
+});
+
 describe("SessionFileIcon", () => {
   it("shows the extension badge for non-images", () => {
     const { container } = render(<SessionFileIcon sessionId="s1" file={file("q.sql", 1, { kind: "code" })} />);
@@ -227,6 +287,39 @@ describe("DeleteFileButton", () => {
     rerender(<DeleteFileButton sessionId="s1" file={file("next.txt", 2)} />);
     expect(screen.getByRole("button", { name: "Delete next.txt" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Confirm delete/ })).not.toBeInTheDocument();
+  });
+});
+
+describe("DeleteFileButton for a file written elsewhere", () => {
+  // These files live in the user's own folders: one click removes the entry
+  // from the list and the server never deletes the file.
+  const w = written("/home/demo/out/a.csv", "~/out", 10);
+
+  it("removes from the list on the first click", async () => {
+    const onDeleted = vi.fn();
+    mockDeleteSessionFile.mockResolvedValueOnce({ ok: true, files: [] });
+    render(<DeleteFileButton sessionId="s1" file={w} onDeleted={onDeleted} />);
+    const button = screen.getByRole("button", { name: "Remove a.csv from the list" });
+    expect(button).toHaveAttribute("title", "Remove from list (the file itself stays)");
+    fireEvent.click(button);
+    await waitFor(() => expect(onDeleted).toHaveBeenCalledTimes(1));
+    expect(mockDeleteSessionFile).toHaveBeenCalledWith("s1", "/home/demo/out/a.csv");
+    expect(useStore.getState().sessionFiles.get("s1")).toEqual([]);
+  });
+
+  it("flags a failed removal and allows a retry", async () => {
+    mockDeleteSessionFile.mockRejectedValueOnce(new Error("offline"));
+    render(<DeleteFileButton sessionId="s1" file={w} variant="toolbar" />);
+    fireEvent.click(screen.getByRole("button", { name: "Remove a.csv from the list" }));
+    const retry = await screen.findByRole("button", { name: "Removing a.csv from the list failed, try again" });
+    expect(retry).toHaveAttribute("title", "Couldn't remove it. Try again");
+    expect(retry).toHaveClass("w-8");
+  });
+
+  it("passes axe accessibility checks", async () => {
+    const { container } = render(<DeleteFileButton sessionId="s1" file={w} />);
+    const { axe } = await import("vitest-axe");
+    expect(await axe(container)).toHaveNoViolations();
   });
 });
 

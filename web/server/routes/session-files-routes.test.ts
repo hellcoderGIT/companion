@@ -24,11 +24,13 @@ vi.mock("../session-files.js", async (importOriginal) => {
   };
 });
 
-import { mkdirSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync, existsSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync, existsSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono } from "hono";
 import { contentDisposition, parseRange, registerSessionFilesRoutes } from "./session-files-routes.js";
 import type { SessionFileEntry } from "../session-files.js";
+import { WrittenFilesIndex } from "../session-written-files.js";
 
 // ─── Bun.file stub ──────────────────────────────────────────────────────────
 // Vitest runs under Node, where the Bun global doesn't exist. The raw route
@@ -428,5 +430,103 @@ describe("DELETE /sessions/:id/files", () => {
     const res = await bare.request("/sessions/any-session/files?path=a.txt", { method: "DELETE" });
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ ok: true, files: [] });
+  });
+});
+
+// ─── Files written elsewhere ────────────────────────────────────────────────
+// The session's tools wrote these outside its folder (session-written-files.ts).
+// They're listed after the folder files with an absolute path, served by
+// their own raw route, and DELETE only drops them from the list.
+
+describe("files written elsewhere", () => {
+  let outDir: string;
+  let writtenApp: Hono;
+  let index: WrittenFilesIndex;
+
+  beforeEach(() => {
+    outDir = realpathSync(mkdtempSync(join(tmpdir(), "session-files-routes-out-")));
+    // Accept temp-dir paths (the default filter skips /tmp) and show all.
+    index = new WrittenFilesIndex({
+      storeDir: join(outDir, ".index"),
+      classify: async () => "show",
+      isCandidate: () => true,
+    });
+    writtenApp = new Hono();
+    registerSessionFilesRoutes(writtenApp, { sessionExists, onChanged, writtenIndex: index });
+  });
+
+  afterEach(() => {
+    rmSync(outDir, { recursive: true, force: true });
+  });
+
+  function writeOut(rel: string, content = "x"): string {
+    const abs = join(outDir, rel);
+    mkdirSync(join(abs, ".."), { recursive: true });
+    writeFileSync(abs, content);
+    return abs;
+  }
+
+  it("lists written files after the session folder files", async () => {
+    put(LIVE, "own.md");
+    const report = writeOut("playground/report.csv", "a,b\n");
+    await index.record(LIVE, [report], Date.now() - 5_000);
+    const res = await writtenApp.request(`/sessions/${LIVE}/files`);
+    const body = (await res.json()) as { files: SessionFileEntry[] };
+    expect(body.files.map((f) => [f.path, f.origin])).toEqual([
+      ["own.md", undefined],
+      [report, "written"],
+    ]);
+  });
+
+  it("serves an indexed file with the same safe headers as folder files", async () => {
+    const page = writeOut("playground/My Report.html", "<h1>hi</h1>");
+    await index.record(LIVE, [page], Date.now() - 5_000);
+    const url = `/sessions/${LIVE}/files/written/raw/${page.slice(1).split("/").map(encodeURIComponent).join("/")}`;
+    const res = await writtenApp.request(url);
+    expect(res.status).toBe(200);
+    expect(await res.text()).toBe("<h1>hi</h1>");
+    expect(res.headers.get("Content-Type")).toBe("text/html; charset=utf-8");
+    expect(res.headers.get("Content-Security-Policy")).toMatch(/^sandbox allow-scripts/);
+    expect(res.headers.get("Content-Disposition")).toContain(`filename*=UTF-8''My%20Report.html`);
+
+    const dl = await writtenApp.request(`${url}?download=1`, { headers: { Range: "bytes=0-3" } });
+    expect(dl.status).toBe(206);
+    expect(await dl.text()).toBe("<h1>");
+    expect(dl.headers.get("Content-Disposition")).toMatch(/^attachment;/);
+  });
+
+  it("never serves paths the session didn't write", async () => {
+    // The route must not become a read-anything endpoint.
+    const tracked = writeOut("a.md");
+    const other = writeOut("secret.txt", "nope");
+    await index.record(LIVE, [tracked], Date.now() - 5_000);
+    for (const path of [other, `${outDir}/sub/../secret.txt`, "/etc/passwd"]) {
+      const res = await writtenApp.request(`/sessions/${LIVE}/files/written/raw${path}`);
+      expect(res.status).toBe(404);
+    }
+    // Another session can't read this session's written file either.
+    sessionExists.mockImplementation(() => true);
+    expect((await writtenApp.request(`/sessions/other/files/written/raw${tracked}`)).status).toBe(404);
+  });
+
+  it("404s for unknown sessions and 400s for malformed encodings", async () => {
+    expect((await writtenApp.request("/sessions/unknown/files/written/raw/x/a.md")).status).toBe(404);
+    const res = await writtenApp.request(`/sessions/${LIVE}/files/written/raw/x/%E0%A4%A.md`);
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: "Bad path" });
+  });
+
+  it("DELETE with an absolute path only removes the entry from the list", async () => {
+    const report = writeOut("playground/report.csv");
+    await index.record(LIVE, [report], Date.now() - 5_000);
+    const res = await writtenApp.request(`/sessions/${LIVE}/files?path=${encodeURIComponent(report)}`, { method: "DELETE" });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true, files: [] });
+    // The user's file stays where it is.
+    expect(existsSync(report)).toBe(true);
+    expect(onChanged).toHaveBeenCalledWith(LIVE, []);
+    // A second remove finds nothing.
+    const again = await writtenApp.request(`/sessions/${LIVE}/files?path=${encodeURIComponent(report)}`, { method: "DELETE" });
+    expect(again.status).toBe(404);
   });
 });

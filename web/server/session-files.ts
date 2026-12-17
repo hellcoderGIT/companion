@@ -244,6 +244,13 @@ export interface SessionFileEntry {
   mtime: number;
   kind: SessionFileKind;
   mime: string;
+  /**
+   * "written": a file the session's tools wrote OUTSIDE its files folder (see
+   * session-written-files.ts). Then `path` is the absolute host path and `dir`
+   * a display location ("playground/reports", "~/out"). Absent for files
+   * in the session folder, whose `path` is always relative.
+   */
+  origin?: "written";
 }
 
 function isHiddenName(name: string): boolean {

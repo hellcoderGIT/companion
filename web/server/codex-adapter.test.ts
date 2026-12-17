@@ -899,6 +899,43 @@ describe("CodexAdapter", () => {
     expect(editMsg).toBeDefined();
   });
 
+  it("emits fileChange tool_use the written-files tracker can read (all paths, no deletions)", async () => {
+    // Contract with session-written-files.ts: the Files panel's "Written
+    // elsewhere" group reads Codex writes from this tool_use's `changes` list.
+    // Codex sends kinds as objects ({ type: "add" }); deleted files must not
+    // be listed.
+    const { extractWrittenPaths } = await import("./session-written-files.js");
+    const messages: BrowserIncomingMessage[] = [];
+    const adapter = new CodexAdapter(proc as never, "test-session", { model: "o4-mini" });
+    adapter.onBrowserMessage((msg) => messages.push(msg));
+
+    await new Promise((r) => setTimeout(r, 50));
+    stdout.push(JSON.stringify({ id: 1, result: { userAgent: "codex" } }) + "\n");
+    await new Promise((r) => setTimeout(r, 20));
+    stdout.push(JSON.stringify({ id: 2, result: { thread: { id: "thr_123" } } }) + "\n");
+    await new Promise((r) => setTimeout(r, 50));
+
+    stdout.push(JSON.stringify({
+      method: "item/started",
+      params: {
+        item: {
+          type: "fileChange",
+          id: "fc_multi",
+          changes: [
+            { path: "playground/report.md", kind: { type: "add" } },
+            { path: "/home/demo/notes/todo.md", kind: { type: "update", move_path: null } },
+            { path: "playground/old.csv", kind: { type: "delete" } },
+          ],
+          status: "inProgress",
+        },
+      },
+    }) + "\n");
+    await new Promise((r) => setTimeout(r, 50));
+
+    const paths = messages.filter((m) => m.type === "assistant").flatMap((m) => extractWrittenPaths(m));
+    expect(paths).toEqual(["playground/report.md", "/home/demo/notes/todo.md"]);
+  });
+
   it("sends turn/interrupt on interrupt message", async () => {
     const adapter = new CodexAdapter(proc as never, "test-session", { model: "o4-mini" });
 
