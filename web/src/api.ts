@@ -1034,8 +1034,12 @@ export type { SessionFileEntry, SessionFileKind } from "../server/session-files.
  * Content-Disposition: attachment.
  */
 export function sessionFileUrl(sessionId: string, path: string, opts: { download?: boolean } = {}): string {
-  const encoded = path.split("/").map(encodeURIComponent).join("/");
-  return `${BASE}/sessions/${encodeURIComponent(sessionId)}/files/raw/${encoded}${opts.download ? "?download=1" : ""}`;
+  // Files the session wrote elsewhere carry an absolute path (origin
+  // "written") and are served by their own route; folder files are relative.
+  const written = path.startsWith("/");
+  const encoded = (written ? path.slice(1) : path).split("/").map(encodeURIComponent).join("/");
+  const route = written ? "files/written/raw" : "files/raw";
+  return `${BASE}/sessions/${encodeURIComponent(sessionId)}/${route}/${encoded}${opts.download ? "?download=1" : ""}`;
 }
 
 let fileAuthCookiePromise: Promise<void> | null = null;

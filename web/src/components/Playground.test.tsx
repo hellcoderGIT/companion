@@ -42,7 +42,7 @@ describe("Playground", () => {
   // Rendering the full Playground is heavy; give it room on busy CI runners.
   it("renders the Session Files section with dock, sheet list and CSV renderer", { timeout: 20_000 }, () => {
     // The playground seeds 7 mock files for its own session (no server), with
-    // the two newest unseen. Dock + list must show them newest first, flag the
+    // the two newest unseen, plus 2 files "written elsewhere". Dock + list must show them newest first, flag the
     // newest as Latest, and clicking a file must request its preview.
     render(<Playground />);
     const section = screen.getByTestId("playground-session-files");
@@ -58,6 +58,17 @@ describe("Playground", () => {
       expect(items).toHaveLength(7);
       expect(within(items[0]).getByText("sales_by_month.png")).toBeTruthy();
       expect(within(items[0]).getByText("Latest")).toBeTruthy();
+    }
+
+    // Files the session wrote outside its folder follow in their own group,
+    // labelled with where they live.
+    const writtenLists = within(section).getAllByRole("list", { name: "Files written elsewhere, newest first" });
+    expect(writtenLists.length).toBeGreaterThanOrEqual(2);
+    for (const list of writtenLists) {
+      const items = within(list).getAllByRole("listitem");
+      expect(items).toHaveLength(2);
+      expect(within(items[0]).getByText("reorder_list.csv")).toBeTruthy();
+      expect(within(items[1]).getByRole("button", { name: "Remove supplier_contacts.md from the list" })).toBeTruthy();
     }
 
     // Clicking a file records a preview request for the mock session.

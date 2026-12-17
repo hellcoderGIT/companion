@@ -79,6 +79,14 @@ export function TrashIcon({ className = "w-3.5 h-3.5" }: { className?: string })
   );
 }
 
+export function RemoveFromListIcon({ className = "w-3.5 h-3.5" }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" className={className} aria-hidden="true">
+      <path strokeLinecap="round" strokeLinejoin="round" d="M6 6l8 8M14 6l-8 8" />
+    </svg>
+  );
+}
+
 export function FilesIcon({ className = "w-[15px] h-[15px]" }: { className?: string }) {
   return (
     <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" className={className} aria-hidden="true">
@@ -88,9 +96,17 @@ export function FilesIcon({ className = "w-[15px] h-[15px]" }: { className?: str
   );
 }
 
+/** True for a file the session wrote outside its files folder. */
+export function isWrittenElsewhere(file: Pick<SessionFileEntry, "origin">): boolean {
+  return file.origin === "written";
+}
+
 /**
  * Two-step delete: the first click arms the button ("Delete?"), the second
  * deletes. It disarms itself after a few seconds, so a stray tap can't delete.
+ *
+ * For a file written elsewhere it's a one-click "Remove from list" instead:
+ * that file lives in the user's own folders, so the panel never deletes it.
  */
 export function DeleteFileButton({
   sessionId,
@@ -119,8 +135,10 @@ export function DeleteFileButton({
     setFailed(false);
   }, [file.path]);
 
+  const removeOnly = isWrittenElsewhere(file);
+
   const onClick = async () => {
-    if (!armed) {
+    if (!armed && !removeOnly) {
       setArmed(true);
       setFailed(false);
       return;
@@ -149,6 +167,20 @@ export function DeleteFileButton({
       >
         <TrashIcon className="w-3 h-3" />
         {busy ? "Deleting…" : "Delete?"}
+      </button>
+    );
+  }
+  if (removeOnly) {
+    return (
+      <button
+        type="button"
+        onClick={onClick}
+        disabled={busy}
+        aria-label={failed ? `Removing ${file.name} from the list failed, try again` : `Remove ${file.name} from the list`}
+        title={failed ? "Couldn't remove it. Try again" : "Remove from list (the file itself stays)"}
+        className={`${iconButton} ${variant === "toolbar" ? "w-8 h-8" : ""} ${failed ? "text-cc-error" : ""} disabled:opacity-60`}
+      >
+        <RemoveFromListIcon className={variant === "toolbar" ? "w-4 h-4" : "w-3.5 h-3.5"} />
       </button>
     );
   }
@@ -205,12 +237,55 @@ export function SessionFilesList({
   onOpen: (file: SessionFileEntry) => void;
   density?: "compact" | "comfortable";
 }) {
+  const own = files.filter((f) => !isWrittenElsewhere(f));
+  const elsewhere = files.filter(isWrittenElsewhere);
+  return (
+    <div className="flex flex-col gap-1">
+      {own.length > 0 && (
+        <FileRows sessionId={sessionId} files={own} onOpen={onOpen} density={density} label="Session files, newest first" />
+      )}
+      {elsewhere.length > 0 && (
+        <section aria-labelledby={`written-elsewhere-${sessionId}`} className={own.length > 0 ? "mt-1 pt-2 border-t border-cc-border" : ""}>
+          <h3
+            id={`written-elsewhere-${sessionId}`}
+            className={`flex items-baseline gap-1.5 pb-1 text-[10px] font-semibold uppercase tracking-wider text-cc-muted ${density === "compact" ? "px-1.5" : "px-2"}`}
+            title="Files this session wrote outside its files folder (code changes are in Diffs)"
+          >
+            Written elsewhere
+            <span className="font-normal normal-case tracking-normal text-cc-muted/80">{elsewhere.length}</span>
+          </h3>
+          <FileRows
+            sessionId={sessionId}
+            files={elsewhere}
+            onOpen={onOpen}
+            density={density}
+            label="Files written elsewhere, newest first"
+          />
+        </section>
+      )}
+    </div>
+  );
+}
+
+function FileRows({
+  sessionId,
+  files,
+  onOpen,
+  density,
+  label,
+}: {
+  sessionId: string;
+  files: SessionFileEntry[];
+  onOpen: (file: SessionFileEntry) => void;
+  density: "compact" | "comfortable";
+  label: string;
+}) {
   const now = useNow();
   const seen = useStore((s) => s.seenSessionFiles.get(sessionId));
   const showLatest = files.length > 1;
 
   return (
-    <ul className="flex flex-col gap-0.5" aria-label="Session files, newest first">
+    <ul className="flex flex-col gap-0.5" aria-label={label}>
       {files.map((file, index) => {
         const isNew = isSessionFileNew(seen, file);
         const isLatest = showLatest && index === 0;
@@ -225,7 +300,7 @@ export function SessionFilesList({
               type="button"
               onClick={() => onOpen(file)}
               className="flex flex-1 min-w-0 items-center gap-2.5 text-left cursor-pointer rounded-lg focus-visible:outline-2 focus-visible:outline-cc-primary"
-              aria-label={`Preview ${file.path}${isNew ? " (new)" : ""}${isLatest ? " (latest)" : ""}`}
+              aria-label={`Preview ${isWrittenElsewhere(file) ? `${file.dir}/${file.name}` : file.path}${isNew ? " (new)" : ""}${isLatest ? " (latest)" : ""}`}
             >
               <span className="relative shrink-0">
                 <SessionFileIcon sessionId={sessionId} file={file} />
