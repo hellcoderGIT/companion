@@ -20,6 +20,7 @@ import { WorktreeTracker } from "./worktree-tracker.js";
 import { containerManager } from "./container-manager.js";
 import { startOrphanSweeper } from "./orphan-sweeper.js";
 import { startAgentTempDirSweeper } from "./agent-temp-dirs.js";
+import { currentBunVersion, stdoutEofRuntimeWarning } from "./bun-runtime.js";
 import { join } from "node:path";
 import { COMPANION_HOME } from "./paths.js";
 import { TerminalManager } from "./terminal-manager.js";
@@ -142,7 +143,18 @@ log.info("server", "Companion started", {
   version: getCurrentVersion(),
   pid: process.pid,
   node: process.version,
+  // process.version is Bun's Node-compat string; the real runtime version is
+  // what decides whether stdio streams can end spuriously (see bun-runtime.ts).
+  bun: currentBunVersion(),
 });
+
+// Bun < 1.4.5 ends running CLIs' stdout streams on its own, which surfaces as
+// sessions dropping and relaunching on page load. Say so once at startup so
+// the cause is visible before anyone goes hunting through wedge-kill logs.
+const bunRuntimeWarning = stdoutEofRuntimeWarning();
+if (bunRuntimeWarning) {
+  log.warn("server", bunRuntimeWarning, { bun: currentBunVersion() });
+}
 
 console.log(`[server] Session persistence: ${sessionStore.directory}`);
 if (recorder.isGloballyEnabled()) {

@@ -285,10 +285,12 @@ export function captureProcState(pid: number | undefined): ProcSnapshot {
 /**
  * Does the process still hold its stdout (fd 1) open?
  *
- * The discriminating probe for a mid-stream stdout EOF. A pipe only EOFs at
- * the read end once every write end is closed — so if OUR reader reported EOF
- * while the CLI's fd 1 is still open, the "EOF" was synthetic on the reader
- * (Bun stream) side, not the CLI closing its output. That distinction decides
+ * The discriminating probe for a mid-stream stdout EOF. Bun's subprocess
+ * stdio is a unix socketpair, which (like a pipe) only EOFs at our end once
+ * the CLI's end is closed or shut down — so if OUR reader reported EOF while
+ * the CLI's fd 1 is still open, the "EOF" was synthetic on the reader (Bun
+ * stream) side, not the CLI closing its output. Kernel tracing confirmed
+ * exactly that on Bun 1.3.x; see bun-runtime.ts. That distinction decides
  * whether a "wedged" kill is recovering from a real CLI failure or destroying
  * a healthy process because of our own stream handling. Production sampling
  * showed every wedge-kill victim was healthy (S/ep_poll), which is what
