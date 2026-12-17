@@ -39,7 +39,7 @@ cd web && bun run generate-token --force  # regenerate a new token
 - `web/bun.lock` and `platform/bun.lock` are committed and CI installs them with `bun install --frozen-lockfile`. Commit the lockfile together with any `package.json` change, or CI fails.
 - `bunfig.toml` sets `minimumReleaseAge` to 3 days, so bun refuses package versions newer than that. For an urgent security fix, run `bun update --minimum-release-age=0 <pkg>`.
 - Dependabot (`.github/dependabot.yml`) keeps the lockfiles current with the same 3-day cooldown.
-- The published package ships a prebuilt `dist/`. Anything only the frontend imports belongs in `devDependencies`; only what `server/` or `bin/` imports goes in `dependencies`, because every `bun install -g` installs those. Since `bun install -g` keeps already-locked transitive versions, a security fix in a server dependency also needs its floor raised in `dependencies`.
+- The published package ships a prebuilt `dist/`. Anything only the frontend imports belongs in `devDependencies`; only what `server/` or `bin/` imports goes in `dependencies`, because every `bun install -g` installs those. Since `bun install -g` keeps already-locked transitive versions, a security fix in a server dependency also needs its floor raised in `dependencies`. `server/runtime-dependencies.test.ts` fails when a file under `server/` or `bin/` (including the `.cjs` helpers spawned in plain Node, such as `codex-ws-proxy.cjs` → `ws`) loads a package that isn't in `dependencies`.
 
 ## Testing
 

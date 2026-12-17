@@ -55,7 +55,8 @@
     "croner": "^11.1.0",
     "hono": "^4.13.16",
     "qrcode": "^1.5.4",
-    "sanitize-html": "^2.18.2"
+    "sanitize-html": "^2.18.2",
+    "ws": "^8.19.0"
   },
   "devDependencies": {
     "@codemirror/lang-cpp": "^6.0.3",
