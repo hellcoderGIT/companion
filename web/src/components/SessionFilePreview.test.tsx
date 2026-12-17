@@ -172,7 +172,12 @@ describe("SessionFilePreview", () => {
     const Lazy = lazy(() => import("./SessionFilePreview.js").then((m) => ({ default: m.SessionFilePreview })));
     openPreview([file("a.png", "image")], "a.png");
     render(<Suspense fallback={null}><Lazy /></Suspense>);
-    expect(await screen.findByRole("dialog", { name: "Preview of a.png" })).toBeInTheDocument();
+    // This asserts that the modal can be lazy-loaded, not how fast. On shared
+    // CI runners the Suspense resolve plus the first accessible-name role
+    // scan of the dialog has taken ~1.2s, just past findBy's 1s default.
+    expect(
+      await screen.findByRole("dialog", { name: "Preview of a.png" }, { timeout: 5000 }),
+    ).toBeInTheDocument();
   });
 
   it("shows the header: name, kind, size, time, Latest, folder and position", () => {
