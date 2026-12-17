@@ -1,0 +1,7 @@
+[install]
+# Supply-chain guard: only resolve package versions that have been on the
+# registry for at least 3 days (259200 s), so a hijacked release is usually
+# caught and unpublished before it can land in the lockfile. Frozen installs
+# (CI) just use the committed bun.lock. To take an urgent security fix sooner,
+# pass --minimum-release-age=0 to that one bun add / bun update.
+minimumReleaseAge = 259200
