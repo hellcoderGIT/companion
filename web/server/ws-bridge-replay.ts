@@ -31,7 +31,8 @@ export function shouldBufferForReplay(
 ): msg is ReplayableBrowserIncomingMessage {
   return msg.type !== "session_init"
     && msg.type !== "message_history"
-    && msg.type !== "event_replay";
+    && msg.type !== "event_replay"
+    && msg.type !== "session_files";
 }
 
 export function isHistoryBackedEvent(msg: ReplayableBrowserIncomingMessage): boolean {

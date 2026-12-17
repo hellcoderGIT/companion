@@ -7,6 +7,7 @@ import { Composer } from "./Composer.js";
 import { PermissionBanner } from "./PermissionBanner.js";
 import { AiValidationBadge } from "./AiValidationBadge.js";
 import { ActivityTray } from "./ActivityTray.js";
+import { FILES_DOCK_MIN_CONTAINER_WIDTH, SessionFilesDock } from "./SessionFilesDock.js";
 
 export function ChatView({ sessionId }: { sessionId: string }) {
   const sessionPerms = useStore((s) => s.pendingPermissions.get(sessionId));
@@ -55,6 +56,30 @@ export function ChatView({ sessionId }: { sessionId: string }) {
   );
 
   const showCliBanner = connStatus === "connected" && !cliConnected;
+
+  // Session files dock: only when the feed is wide enough that the dock fits
+  // in the empty gutter beside the 768px message column. Published to the
+  // store so the top-bar Files button knows whether to toggle the dock or
+  // open the Files sheet instead.
+  const feedAreaRef = useRef<HTMLDivElement>(null);
+  const [dockFits, setDockFits] = useState(false);
+  const setFilesDockAvailable = useStore((s) => s.setFilesDockAvailable);
+  useEffect(() => {
+    const el = feedAreaRef.current;
+    if (!el) return;
+    const update = (width: number) => setDockFits(width >= FILES_DOCK_MIN_CONTAINER_WIDTH);
+    update(el.getBoundingClientRect().width);
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver((entries) => {
+      for (const entry of entries) update(entry.contentRect.width);
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  useEffect(() => {
+    setFilesDockAvailable(dockFits);
+  }, [dockFits, setFilesDockAvailable]);
+  useEffect(() => () => setFilesDockAvailable(false), [setFilesDockAvailable]);
 
   return (
     <div className="flex flex-col h-full min-h-0">
@@ -109,9 +134,10 @@ export function ChatView({ sessionId }: { sessionId: string }) {
       )}
 
       {/* Message feed + Activity tray */}
-      <div className="flex-1 flex flex-col min-h-0 relative">
+      <div ref={feedAreaRef} className="flex-1 flex flex-col min-h-0 relative">
         <MessageFeed sessionId={sessionId} />
         <ActivityTray sessionId={sessionId} />
+        {dockFits && <SessionFilesDock sessionId={sessionId} />}
       </div>
 
       {/* AI auto-resolved notification (most recent only) */}

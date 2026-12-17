@@ -6,6 +6,19 @@ import { _resetForTest as resetSettings, updateSettings } from "./settings-manag
 
 // ─── Hoisted mocks ──────────────────────────────────────────────────────────
 
+// Session files: every spawn creates <root>/<sessionId> via
+// ensureSessionFilesDir, and session-files.ts reads its root from
+// COMPANION_SESSION_FILES_ROOT at import time. Point it at a temp location
+// before any import so launches never create folders in ~/.companion.
+// (node:crypto is mocked below, so uniqueness comes from pid + time.)
+const sessionFilesRoot = await vi.hoisted(async () => {
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const root = path.join(os.tmpdir(), `launcher-session-files-${process.pid}-${Date.now()}`);
+  process.env.COMPANION_SESSION_FILES_ROOT = root;
+  return root;
+});
+
 // Mock randomUUID so session IDs are deterministic
 vi.mock("node:crypto", () => ({ randomUUID: () => "test-session-id" }));
 
@@ -73,6 +86,8 @@ vi.mock("node:fs", async (importOriginal) => {
 import { SessionStore } from "./session-store.js";
 import { CliLauncher } from "./cli-launcher.js";
 import { companionBus } from "./event-bus.js";
+import { buildSessionFilesPrompt } from "./session-files.js";
+import { existsSync } from "node:fs";
 
 // ─── Bun.spawn mock ─────────────────────────────────────────────────────────
 
@@ -172,7 +187,13 @@ afterEach(() => {
   delete process.env.COMPANION_CODEX_TRANSPORT;
   delete process.env.COMPANION_CODEX_WS_CONNECT_TIMEOUT_MS;
   delete process.env.COMPANION_CODEX_PONG_TIMEOUT_MS;
+  delete process.env.COMPANION_SESSION_FILES;
   rmSync(tempDir, { recursive: true, force: true });
+});
+
+afterAll(() => {
+  rmSync(sessionFilesRoot, { recursive: true, force: true });
+  delete process.env.COMPANION_SESSION_FILES_ROOT;
 });
 
 // ─── launch ──────────────────────────────────────────────────────────────────
@@ -1608,5 +1629,256 @@ describe("SDK transport spawn", () => {
     // The SDK cannot docker-exec — spawn must go through Bun.spawn (docker exec -i).
     expect(sdkMockState.instances).toHaveLength(0);
     expect(mockSpawn).toHaveBeenCalled();
+  });
+});
+
+// ─── Session files wiring ────────────────────────────────────────────────────
+// Every spawn (relaunches included) gets the per-session files folder:
+// Claude → `--add-dir <dir>` + COMPANION_FILES_DIR env + the files prompt as
+// the adapter's appendSystemPrompt; Codex → env + prompt merged into its
+// systemPrompt (developerInstructions). Docker sessions use the in-container
+// mount path, and get nothing when the container has no mount.
+
+describe("session files wiring", () => {
+  /** Capture the Claude adapter the launcher creates (for its base append). */
+  function captureClaudeAdapter() {
+    const seen: unknown[] = [];
+    companionBus.on("backend:claude-adapter-created", ({ adapter }) => { seen.push(adapter); });
+    return () => seen[seen.length - 1] as { baseAppendSystemPrompt: string | null };
+  }
+
+  /** Capture the Codex adapter the launcher creates (for its options). */
+  function captureCodexAdapter() {
+    const seen: unknown[] = [];
+    companionBus.on("backend:codex-adapter-created", ({ adapter }) => { seen.push(adapter); });
+    return () => seen[seen.length - 1] as { options: { systemPrompt?: string } };
+  }
+
+  it("launch() uses a caller-provided session id when it is valid and unused", () => {
+    // The orchestrator pre-picks the id so it can bind-mount the files folder
+    // into a container before launch.
+    const info = launcher.launch({ cwd: "/tmp/project", sessionId: "planned-id-1" });
+    expect(info.sessionId).toBe("planned-id-1");
+    expect(launcher.getSession("planned-id-1")).toBeDefined();
+  });
+
+  it("launch() falls back to a generated id for an invalid or already-used session id", () => {
+    // Each launch needs its own mock proc (a stream can only be read once).
+    mockSpawn
+      .mockReturnValueOnce(createMockProc(1))
+      .mockReturnValueOnce(createMockProc(2))
+      .mockReturnValueOnce(createMockProc(3));
+    const bad = launcher.launch({ cwd: "/tmp/project", sessionId: "../escape" });
+    expect(bad.sessionId).toBe("test-session-id");
+
+    launcher.launch({ cwd: "/tmp/project", sessionId: "dup-id" });
+    const dup = launcher.launch({ cwd: "/tmp/project", sessionId: "dup-id" });
+    // Must never hijack an existing session's slot.
+    expect(dup.sessionId).not.toBe("dup-id");
+  });
+
+  it("Claude: passes --add-dir, exports COMPANION_FILES_DIR and appends the files prompt", () => {
+    const getAdapter = captureClaudeAdapter();
+    launcher.launch({ cwd: "/tmp/project", sessionId: "files-claude", env: { USER_VAR: "1" } });
+    const dir = join(sessionFilesRoot, "files-claude");
+
+    const [cmdAndArgs, options] = mockSpawn.mock.calls[0];
+    const addDirIdx = cmdAndArgs.indexOf("--add-dir");
+    expect(addDirIdx).toBeGreaterThan(-1);
+    expect(cmdAndArgs[addDirIdx + 1]).toBe(dir);
+    // The folder exists before the CLI starts so the model can write into it.
+    expect(existsSync(dir)).toBe(true);
+    // Env var is merged with (not replacing) the caller's env.
+    expect(options.env.COMPANION_FILES_DIR).toBe(dir);
+    expect(options.env.USER_VAR).toBe("1");
+    expect(getAdapter().baseAppendSystemPrompt).toBe(buildSessionFilesPrompt(dir));
+  });
+
+  it("Claude: re-applies the files setup on relaunch so the hint survives --resume", async () => {
+    let resolveFirst: (code: number) => void;
+    const firstProc = {
+      pid: 111,
+      kill: vi.fn(() => { resolveFirst(0); }),
+      exited: new Promise<number>((r) => { resolveFirst = r; }),
+      stdin: new WritableStream<Uint8Array>(),
+      stdout: new ReadableStream<Uint8Array>({ start() {} }),
+      stderr: new ReadableStream<Uint8Array>({ start() {} }),
+    };
+    mockSpawn.mockReturnValueOnce(firstProc);
+    const getAdapter = captureClaudeAdapter();
+    launcher.launch({ cwd: "/tmp/project", sessionId: "files-relaunch" });
+    launcher.setCLISessionId("files-relaunch", "cli-abc");
+    mockSpawn.mockReturnValueOnce(createMockProc(222));
+
+    await launcher.relaunch("files-relaunch");
+
+    const dir = join(sessionFilesRoot, "files-relaunch");
+    const [cmdAndArgs] = mockSpawn.mock.calls[1];
+    expect(cmdAndArgs).toContain("--resume");
+    expect(cmdAndArgs[cmdAndArgs.indexOf("--add-dir") + 1]).toBe(dir);
+    expect(getAdapter().baseAppendSystemPrompt).toBe(buildSessionFilesPrompt(dir));
+  });
+
+  it("Claude: no files setup when disabled via COMPANION_SESSION_FILES=0", () => {
+    process.env.COMPANION_SESSION_FILES = "0";
+    const getAdapter = captureClaudeAdapter();
+    launcher.launch({ cwd: "/tmp/project", sessionId: "files-off" });
+
+    const [cmdAndArgs, options] = mockSpawn.mock.calls[0];
+    expect(cmdAndArgs).not.toContain("--add-dir");
+    expect(options.env.COMPANION_FILES_DIR).toBeUndefined();
+    expect(getAdapter().baseAppendSystemPrompt).toBeNull();
+    expect(existsSync(join(sessionFilesRoot, "files-off"))).toBe(false);
+  });
+
+  it("Claude: never inherits the server's own COMPANION_FILES_DIR", () => {
+    // A Companion server started from inside a Companion session (agents run
+    // dev servers this way) has the PARENT session's folder in process.env.
+    // Spreading process.env into the child env would hand every child that
+    // folder, so it must be dropped: disabled -> unset, enabled -> own folder.
+    vi.stubEnv("COMPANION_FILES_DIR", "/parent/session-files/parent-id");
+    try {
+      process.env.COMPANION_SESSION_FILES = "0";
+      launcher.launch({ cwd: "/tmp/project", sessionId: "files-inherit-off" });
+      expect(mockSpawn.mock.calls[0][1].env.COMPANION_FILES_DIR).toBeUndefined();
+
+      delete process.env.COMPANION_SESSION_FILES;
+      mockSpawn.mockReturnValueOnce(createMockProc(4242));
+      launcher.launch({ cwd: "/tmp/project", sessionId: "files-inherit-on" });
+      expect(mockSpawn.mock.calls[1][1].env.COMPANION_FILES_DIR).toBe(
+        join(sessionFilesRoot, "files-inherit-on"),
+      );
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("Claude in Docker without a files mount: no --add-dir, no env, no prompt", () => {
+    // Containers created before the feature have no bind mount, so a host
+    // path would be meaningless inside them.
+    const getAdapter = captureClaudeAdapter();
+    launcher.launch({
+      cwd: "/tmp/project",
+      sessionId: "files-docker-old",
+      containerId: "abc123def456",
+      containerName: "companion-test",
+    });
+
+    const [cmdAndArgs] = mockSpawn.mock.calls[0];
+    const bashCmd = cmdAndArgs[cmdAndArgs.length - 1];
+    expect(bashCmd).not.toContain("--add-dir");
+    expect(cmdAndArgs.some((a: string) => a.startsWith("COMPANION_FILES_DIR="))).toBe(false);
+    expect(getAdapter().baseAppendSystemPrompt).toBeNull();
+    expect(launcher.getSession("files-docker-old")?.containerFilesDir).toBeUndefined();
+  });
+
+  it("Claude in Docker with a files mount: uses the in-container path", () => {
+    const getAdapter = captureClaudeAdapter();
+    const info = launcher.launch({
+      cwd: "/tmp/project",
+      sessionId: "files-docker",
+      containerId: "abc123def456",
+      containerName: "companion-test",
+      containerFilesDir: "/companion-files",
+    });
+
+    expect(info.containerFilesDir).toBe("/companion-files");
+    const [cmdAndArgs] = mockSpawn.mock.calls[0];
+    // docker exec -e COMPANION_FILES_DIR=/companion-files …
+    const eIdx = cmdAndArgs.indexOf("COMPANION_FILES_DIR=/companion-files");
+    expect(eIdx).toBeGreaterThan(-1);
+    expect(cmdAndArgs[eIdx - 1]).toBe("-e");
+    const bashCmd = cmdAndArgs[cmdAndArgs.length - 1];
+    expect(bashCmd).toContain("'--add-dir' '/companion-files'");
+    expect(bashCmd).not.toContain(sessionFilesRoot);
+    expect(getAdapter().baseAppendSystemPrompt).toBe(buildSessionFilesPrompt("/companion-files"));
+  });
+
+  it("Codex: exports COMPANION_FILES_DIR and sends the files prompt as its systemPrompt", () => {
+    mockResolveBinary.mockReturnValue("/opt/fake/codex");
+    mockSpawn.mockReturnValueOnce(createMockCodexProc());
+    const getAdapter = captureCodexAdapter();
+    launcher.launch({ backendType: "codex", cwd: "/tmp/project", sessionId: "files-codex", codexSandbox: "danger-full-access" });
+    const dir = join(sessionFilesRoot, "files-codex");
+
+    const [, options] = mockSpawn.mock.calls[0];
+    expect(options.env.COMPANION_FILES_DIR).toBe(dir);
+    expect(getAdapter().options.systemPrompt).toBe(buildSessionFilesPrompt(dir));
+  });
+
+  it("Codex: appends the files prompt after an existing systemPrompt (e.g. Linear context)", () => {
+    mockResolveBinary.mockReturnValue("/opt/fake/codex");
+    mockSpawn.mockReturnValueOnce(createMockCodexProc());
+    const getAdapter = captureCodexAdapter();
+    launcher.launch({
+      backendType: "codex",
+      cwd: "/tmp/project",
+      sessionId: "files-codex-linear",
+      codexSandbox: "danger-full-access",
+      systemPrompt: "Linear issue ENG-1",
+    });
+    const dir = join(sessionFilesRoot, "files-codex-linear");
+    expect(getAdapter().options.systemPrompt).toBe(`Linear issue ENG-1\n\n${buildSessionFilesPrompt(dir)}`);
+  });
+
+  it("Codex: leaves systemPrompt and env untouched when the feature is disabled", () => {
+    process.env.COMPANION_SESSION_FILES = "0";
+    mockResolveBinary.mockReturnValue("/opt/fake/codex");
+    mockSpawn.mockReturnValueOnce(createMockCodexProc());
+    const getAdapter = captureCodexAdapter();
+    launcher.launch({
+      backendType: "codex",
+      cwd: "/tmp/project",
+      sessionId: "files-codex-off",
+      codexSandbox: "danger-full-access",
+      systemPrompt: "Linear issue ENG-2",
+    });
+    const [, options] = mockSpawn.mock.calls[0];
+    expect(options.env.COMPANION_FILES_DIR).toBeUndefined();
+    expect(getAdapter().options.systemPrompt).toBe("Linear issue ENG-2");
+  });
+
+  it("Codex: never inherits the server's own COMPANION_FILES_DIR when disabled", () => {
+    // Same leak as the Claude case: the parent session's folder must not
+    // reach a Codex child through the spread process.env.
+    vi.stubEnv("COMPANION_FILES_DIR", "/parent/session-files/parent-id");
+    try {
+      process.env.COMPANION_SESSION_FILES = "0";
+      mockResolveBinary.mockReturnValue("/opt/fake/codex");
+      mockSpawn.mockReturnValueOnce(createMockCodexProc());
+      launcher.launch({
+        backendType: "codex",
+        cwd: "/tmp/project",
+        sessionId: "files-codex-inherit",
+        codexSandbox: "danger-full-access",
+      });
+      expect(mockSpawn.mock.calls[0][1].env.COMPANION_FILES_DIR).toBeUndefined();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("SDK transport: passes appendSystemPrompt, additionalDirectories and the env var", () => {
+    updateSettings({ claudeTransport: "sdk" });
+    sdkMockState.instances.length = 0;
+    launcher.launch({ cwd: "/tmp/project", sessionId: "files-sdk", env: { USER_VAR: "2" } });
+    const dir = join(sessionFilesRoot, "files-sdk");
+
+    const attach = sdkMockState.instances[0].attachOptions!;
+    expect(attach.appendSystemPrompt).toBe(buildSessionFilesPrompt(dir));
+    expect(attach.additionalDirectories).toEqual([dir]);
+    expect(attach.env).toEqual({ USER_VAR: "2", COMPANION_FILES_DIR: dir });
+  });
+
+  it("SDK transport: no files options when the feature is disabled", () => {
+    process.env.COMPANION_SESSION_FILES = "0";
+    updateSettings({ claudeTransport: "sdk" });
+    sdkMockState.instances.length = 0;
+    launcher.launch({ cwd: "/tmp/project", sessionId: "files-sdk-off", env: { USER_VAR: "3" } });
+
+    const attach = sdkMockState.instances[0].attachOptions!;
+    expect(attach.appendSystemPrompt).toBeUndefined();
+    expect(attach.additionalDirectories).toBeUndefined();
+    expect(attach.env).toEqual({ USER_VAR: "3" });
   });
 });

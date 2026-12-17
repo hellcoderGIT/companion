@@ -1570,6 +1570,8 @@ function createMockProc() {
 
   return {
     proc: proc as any,
+    /** Raw chunks written to the child's stdin (NDJSON + "\n" each). */
+    stdinWrites,
     endStdout: () => stdoutController.close(),
     pushStdout: (line: string) => stdoutController.enqueue(new TextEncoder().encode(line)),
     resolveExit: () => {
@@ -2504,5 +2506,126 @@ describe("rate_limit_event surfacing", () => {
     }).not.toThrow();
     await new Promise((r) => setTimeout(r, 20));
     expect(a.isConnected()).toBe(true);
+  });
+});
+
+// ─── appendSystemPrompt (session-files hint) ────────────────────────────────
+// The launcher hands the adapter a base system-prompt append (the session
+// files instructions). It travels in the stdio `initialize` handshake. Because
+// an initialize carrying its own appendSystemPrompt REPLACES the CLI's append,
+// the base text must be merged into every outbound initialize.
+describe("appendSystemPrompt (session-files hint)", () => {
+  const BASE = "# Sharing files with the user\nSave files to /files.";
+
+  /** Decode the NDJSON frames written to the mock child's stdin. */
+  function framesOf(stdinWrites: Uint8Array[]): any[] {
+    const text = stdinWrites.map((c) => new TextDecoder().decode(c)).join("");
+    return text.split("\n").filter(Boolean).map((l) => JSON.parse(l));
+  }
+
+  /** Flush the WritableStream wrapper around the mock stdin. */
+  const flush = () => new Promise((r) => setTimeout(r, 0));
+
+  it("includes the (trimmed) base text in the baseline stdio initialize", async () => {
+    // The first real message triggers the one-time initialize; it must carry
+    // the base append so the model sees the files instructions.
+    const a = new ClaudeAdapter("files-1", { appendSystemPrompt: `  ${BASE}  \n` });
+    const { proc, stdinWrites } = createMockProc();
+    a.attachStdio(proc);
+    a.send({ type: "user_message", content: "hi" });
+    await flush();
+
+    const frames = framesOf(stdinWrites);
+    expect(frames[0].type).toBe("control_request");
+    expect(frames[0].request).toEqual({ subtype: "initialize", appendSystemPrompt: BASE });
+    expect(frames[1].type).toBe("user");
+  });
+
+  it("omits appendSystemPrompt from the baseline initialize when none (or only whitespace) is configured", async () => {
+    // Regression guard: adapters without the option keep the bare initialize.
+    for (const opts of [undefined, { appendSystemPrompt: "   " }]) {
+      const a = new ClaudeAdapter("files-2", opts);
+      const { proc, stdinWrites } = createMockProc();
+      a.attachStdio(proc);
+      a.send({ type: "user_message", content: "hi" });
+      await flush();
+      expect(framesOf(stdinWrites)[0].request).toEqual({ subtype: "initialize" });
+    }
+  });
+
+  it("merges the base text after a caller-supplied append (agent/Linear context) without a second initialize", async () => {
+    // injectSystemPrompt sends its own initialize first. The baseline one is
+    // skipped, so the caller's frame must carry both texts.
+    const a = new ClaudeAdapter("files-3", { appendSystemPrompt: BASE });
+    const { proc, stdinWrites } = createMockProc();
+    a.attachStdio(proc);
+    a.sendRawNDJSON(JSON.stringify({
+      type: "control_request",
+      request_id: "r1",
+      request: { subtype: "initialize", appendSystemPrompt: "Linear issue context" },
+    }));
+    await flush();
+
+    const frames = framesOf(stdinWrites);
+    const inits = frames.filter((f) => f.request?.subtype === "initialize");
+    expect(inits).toHaveLength(1);
+    expect(inits[0].request_id).toBe("r1");
+    expect(inits[0].request.appendSystemPrompt).toBe(`Linear issue context\n\n${BASE}`);
+  });
+
+  it("adds the base text to a caller initialize that has no append of its own", async () => {
+    const a = new ClaudeAdapter("files-4", { appendSystemPrompt: BASE });
+    const ws = createMockSocket("files-4");
+    a.attachWebSocket(ws);
+    a.sendRawNDJSON(JSON.stringify({ type: "control_request", request_id: "r2", request: { subtype: "initialize" } }));
+    const sent = JSON.parse((ws.send.mock.calls[0][0] as string).trim());
+    expect(sent.request.appendSystemPrompt).toBe(BASE);
+  });
+
+  it("does not duplicate the base text when the caller's append already contains it", async () => {
+    const a = new ClaudeAdapter("files-5", { appendSystemPrompt: BASE });
+    const ws = createMockSocket("files-5");
+    a.attachWebSocket(ws);
+    const raw = JSON.stringify({
+      type: "control_request",
+      request_id: "r3",
+      request: { subtype: "initialize", appendSystemPrompt: `ctx\n\n${BASE}` },
+    });
+    a.sendRawNDJSON(raw);
+    // Passed through byte-for-byte.
+    expect((ws.send.mock.calls[0][0] as string).trim()).toBe(raw);
+  });
+
+  it("passes non-initialize frames through untouched, even if they mention 'initialize'", async () => {
+    // The cheap substring pre-check must not rewrite user content or other
+    // control requests; unparseable frames are left as-is too.
+    const a = new ClaudeAdapter("files-6", { appendSystemPrompt: BASE });
+    const ws = createMockSocket("files-6");
+    a.attachWebSocket(ws);
+    const frames = [
+      JSON.stringify({ type: "user", message: { role: "user", content: "please initialize the repo" } }),
+      JSON.stringify({ type: "control_request", request_id: "r4", request: { subtype: "interrupt", note: "initialize" } }),
+      "not json but says initialize",
+    ];
+    for (const f of frames) a.sendRawNDJSON(f);
+    expect(ws.send.mock.calls.map((c: unknown[]) => (c[0] as string).trim())).toEqual(frames);
+  });
+
+  it("merges into an initialize that was queued before the transport attached", async () => {
+    // Messages sent before attachStdio are queued; the merge happens at send
+    // time, so the flushed frame already carries the base text.
+    const a = new ClaudeAdapter("files-7", { appendSystemPrompt: BASE });
+    a.sendRawNDJSON(JSON.stringify({
+      type: "control_request",
+      request_id: "r5",
+      request: { subtype: "initialize", appendSystemPrompt: "agent ctx" },
+    }));
+    const { proc, stdinWrites } = createMockProc();
+    a.attachStdio(proc);
+    await flush();
+
+    const inits = framesOf(stdinWrites).filter((f) => f.request?.subtype === "initialize");
+    expect(inits).toHaveLength(1);
+    expect(inits[0].request.appendSystemPrompt).toBe(`agent ctx\n\n${BASE}`);
   });
 });

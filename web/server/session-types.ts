@@ -449,7 +449,11 @@ export type BrowserIncomingMessageBase =
   // (small by construction — capped slots/logs). The iframe runtime diffs
   // against its DOM via per-slot updatedAt, so no client-side reducer and no
   // version-gap protocol is needed; late joiners are trivially correct.
-  | { type: "magic_ui_state"; state: import("./magic-ui-types.js").MagicUiDashboardState };
+  | { type: "magic_ui_state"; state: import("./magic-ui-types.js").MagicUiDashboardState }
+  // Session files: full listing of the session's files folder, newest first.
+  // Sent unsequenced (never buffered for replay); browsers also fetch it via
+  // GET /api/sessions/:id/files, so a missed push is harmless.
+  | { type: "session_files"; files: import("./session-files.js").SessionFileEntry[] };
 
 export type BrowserIncomingMessage = BrowserIncomingMessageBase & { seq?: number };
 

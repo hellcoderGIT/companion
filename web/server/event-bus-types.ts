@@ -23,6 +23,10 @@ export interface CompanionEventMap {
     reason?: "auth" | "normal" | "crash";
   };
 
+  /** Session was permanently deleted (not archived). Owners of per-session
+   *  resources (e.g. the session files folder) clean up on this. */
+  "session:deleted": { sessionId: string };
+
   /** CLI WebSocket disconnected and a browser needs a relaunch. */
   "session:relaunch-needed": { sessionId: string };
 

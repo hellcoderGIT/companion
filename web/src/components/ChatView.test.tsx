@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, act } from "@testing-library/react";
 import "vitest-axe/extend-expect";
 
 // Polyfill scrollIntoView for jsdom
@@ -8,6 +8,7 @@ Element.prototype.scrollIntoView = vi.fn();
 
 const mockRelaunchSession = vi.fn();
 const mockSetCliReconnecting = vi.fn();
+const mockSetFilesDockAvailable = vi.fn();
 
 let mockStoreState: Record<string, unknown> = {};
 
@@ -48,6 +49,16 @@ vi.mock("./PermissionBanner.js", () => ({
 
 vi.mock("./AiValidationBadge.js", () => ({
   AiValidationBadge: () => <div data-testid="ai-validation-badge" />,
+}));
+
+// The dock itself is covered by SessionFilesDock.test.tsx; here we only care
+// whether ChatView mounts it. Keep the real width constant so the gate below
+// is tested against the value the app uses.
+vi.mock("./SessionFilesDock.js", () => ({
+  FILES_DOCK_MIN_CONTAINER_WIDTH: 1440,
+  SessionFilesDock: ({ sessionId }: { sessionId: string }) => (
+    <div data-testid="session-files-dock">{sessionId}</div>
+  ),
 }));
 
 vi.mock("./ActivityTray.js", () => ({
@@ -102,6 +113,7 @@ function setupStore(overrides: {
     aiResolvedPermissions: aiResolved,
     clearAiResolvedPermissions: vi.fn(),
     setCliReconnecting: mockSetCliReconnecting,
+    setFilesDockAvailable: mockSetFilesDockAvailable,
   };
 }
 
@@ -236,5 +248,101 @@ describe("ChatView", () => {
     setupStore({ hasAiResolved: true });
     render(<ChatView sessionId="s1" />);
     expect(screen.getByTestId("ai-validation-badge")).toBeTruthy();
+  });
+
+  describe("session files dock", () => {
+    // ChatView measures the feed area and only mounts the Files dock when
+    // there is room for it in the gutter beside the message column. The
+    // result is published to the store so the top-bar Files button can
+    // choose between toggling the dock and opening the Files sheet.
+    let rectSpy: ReturnType<typeof vi.spyOn>;
+    let observers: { cb: ResizeObserverCallback; el: Element | null; disconnected: boolean }[];
+    const originalResizeObserver = globalThis.ResizeObserver;
+
+    function setFeedWidth(width: number) {
+      rectSpy.mockReturnValue({ width, height: 800, top: 0, left: 0, right: width, bottom: 800, x: 0, y: 0, toJSON: () => ({}) } as DOMRect);
+    }
+
+    beforeEach(() => {
+      rectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect");
+      setFeedWidth(0);
+      observers = [];
+      // jsdom has no ResizeObserver; a fake lets tests drive width changes.
+      globalThis.ResizeObserver = class {
+        private entry: { cb: ResizeObserverCallback; el: Element | null; disconnected: boolean };
+        constructor(cb: ResizeObserverCallback) {
+          this.entry = { cb, el: null, disconnected: false };
+          observers.push(this.entry);
+        }
+        observe(el: Element) { this.entry.el = el; }
+        unobserve() {}
+        disconnect() { this.entry.disconnected = true; }
+      } as unknown as typeof ResizeObserver;
+    });
+
+    afterEach(() => {
+      rectSpy.mockRestore();
+      globalThis.ResizeObserver = originalResizeObserver;
+    });
+
+    function resize(width: number) {
+      act(() => {
+        for (const o of observers) {
+          if (!o.disconnected) o.cb([{ contentRect: { width } } as ResizeObserverEntry], {} as ResizeObserver);
+        }
+      });
+    }
+
+    it("does not mount the dock when the feed area is narrower than the threshold", () => {
+      // Laptop-sized feed: the dock would overlap the messages, so the Files
+      // sheet (top-bar button) is used instead.
+      setFeedWidth(1200);
+      render(<ChatView sessionId="s1" />);
+      expect(screen.queryByTestId("session-files-dock")).toBeNull();
+      expect(mockSetFilesDockAvailable).toHaveBeenLastCalledWith(false);
+    });
+
+    it("mounts the dock for this session when the feed area is wide enough", () => {
+      // Exactly at the threshold counts as fitting.
+      setFeedWidth(1440);
+      render(<ChatView sessionId="s1" />);
+      expect(screen.getByTestId("session-files-dock").textContent).toBe("s1");
+      expect(mockSetFilesDockAvailable).toHaveBeenLastCalledWith(true);
+    });
+
+    it("follows feed-area resizes in both directions", () => {
+      // Opening the sidebar or resizing the window changes the feed width
+      // without re-rendering ChatView; the ResizeObserver must pick it up.
+      render(<ChatView sessionId="s1" />);
+      expect(screen.queryByTestId("session-files-dock")).toBeNull();
+
+      resize(1600);
+      expect(screen.getByTestId("session-files-dock")).toBeTruthy();
+      expect(mockSetFilesDockAvailable).toHaveBeenLastCalledWith(true);
+
+      resize(900);
+      expect(screen.queryByTestId("session-files-dock")).toBeNull();
+      expect(mockSetFilesDockAvailable).toHaveBeenLastCalledWith(false);
+    });
+
+    it("clears dock availability and stops observing on unmount", () => {
+      // Leaving the chat view (e.g. to the home page) must not leave the
+      // top-bar button thinking a dock exists to toggle.
+      setFeedWidth(1600);
+      const { unmount } = render(<ChatView sessionId="s1" />);
+      expect(mockSetFilesDockAvailable).toHaveBeenLastCalledWith(true);
+      unmount();
+      expect(mockSetFilesDockAvailable).toHaveBeenLastCalledWith(false);
+      expect(observers.every((o) => o.disconnected)).toBe(true);
+    });
+
+    it("still measures once when ResizeObserver is unavailable", () => {
+      // Older embedded browsers: no live updates, but the initial width
+      // still decides whether the dock is shown.
+      globalThis.ResizeObserver = undefined as unknown as typeof ResizeObserver;
+      setFeedWidth(1600);
+      render(<ChatView sessionId="s1" />);
+      expect(screen.getByTestId("session-files-dock")).toBeTruthy();
+    });
   });
 });

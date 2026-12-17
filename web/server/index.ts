@@ -34,6 +34,8 @@ import { migrateLinearCredentialsToAgents } from "./linear-credential-migration.
 import { authenticateManagedWebSocket } from "./ws-auth.js";
 import { LinearAgentBridge } from "./linear-agent-bridge.js";
 import { MagicUiWatcherManager } from "./magic-ui-watcher.js";
+import { attachSessionFilesToBus, SessionFilesWatcher } from "./session-files.js";
+import { companionBus } from "./event-bus.js";
 import { NoVncProxy } from "./novnc-proxy.js";
 
 import { startPeriodicCheck, setServiceMode, getCurrentVersion } from "./update-checker.js";
@@ -80,6 +82,13 @@ const magicUiManager = new MagicUiWatcherManager({
   getSessionState: (sessionId) => wsBridge.getSession(sessionId)?.state,
 });
 void magicUiManager; // owned for process lifetime; bus-driven
+
+// Session files: keep browsers' Files dock in sync with each session's
+// files folder (see session-files.ts). Bus-driven like MagicUI.
+const sessionFilesWatcher = new SessionFilesWatcher({
+  broadcast: (sessionId, files) => wsBridge.sendEphemeralToSession(sessionId, { type: "session_files", files }),
+});
+attachSessionFilesToBus(companionBus, sessionFilesWatcher);
 
 const orchestrator = new SessionOrchestrator({
   launcher, wsBridge, sessionStore, worktreeTracker,

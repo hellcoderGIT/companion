@@ -34,6 +34,7 @@ const AgentsPage = lazy(() => import("./components/AgentsPage.js").then((m) => (
 const RunsPage = lazy(() => import("./components/RunsPage.js").then((m) => ({ default: m.RunsPage })));
 const DashboardPage = lazy(() => import("./components/DashboardPage.js").then((m) => ({ default: m.DashboardPage })));
 // MagicUI is default-off; keep it off the critical bundle path.
+const SessionFilePreview = lazy(() => import("./components/SessionFilePreview.js").then((m) => ({ default: m.SessionFilePreview })));
 const MagicUIView = lazy(() => import("./components/MagicUIView.js").then((m) => ({ default: m.MagicUIView })));
 
 
@@ -58,6 +59,7 @@ export default function App() {
   const currentSessionId = useStore((s) => s.currentSessionId);
   const sidebarOpen = useStore((s) => s.sidebarOpen);
   const taskPanelOpen = useStore((s) => s.taskPanelOpen);
+  const filePreviewOpen = useStore((s) => s.filePreview !== null);
   const homeResetKey = useStore((s) => s.homeResetKey);
   const activeTab = useStore((s) => s.activeTab);
   const magicUiActive = useMagicUiActive(currentSessionId);
@@ -370,6 +372,9 @@ export default function App() {
             <TaskPanel sessionId={currentSessionId} />
           </div>
         </>
+      )}
+      {filePreviewOpen && (
+        <Suspense fallback={null}><SessionFilePreview /></Suspense>
       )}
       <UpdateOverlay active={updateOverlayActive} />
       <DockerUpdateDialog />

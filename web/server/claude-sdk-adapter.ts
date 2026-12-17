@@ -39,6 +39,19 @@ import {
 import { ClaudeAdapter } from "./claude-adapter.js";
 import { log } from "./logger.js";
 import { AsyncMessageQueue } from "./async-message-queue.js";
+import { SESSION_FILES_ENV_VAR } from "./session-files.js";
+
+/**
+ * The server's env for the SDK-spawned CLI, minus any session-files folder
+ * the server itself inherited (a dev server started from inside a Companion
+ * session): that would point this session at the parent's folder. The
+ * launcher passes this session's own value back in through options.env.
+ */
+function inheritedEnv(): Record<string, string> {
+  const env = { ...(process.env as Record<string, string>) };
+  delete env[SESSION_FILES_ENV_VAR];
+  return env;
+}
 
 export interface SdkAttachOptions {
   model?: string;
@@ -56,6 +69,10 @@ export interface SdkAttachOptions {
   /** Path to the installed `claude` binary, so the SDK drives the same
    *  logged-in CLI (and the same subscription auth) as the stdio transport. */
   claudeBinary?: string;
+  /** Appended to the Claude Code preset system prompt (session-files hint). */
+  appendSystemPrompt?: string;
+  /** Extra directories the CLI may read/write besides cwd (session files folder). */
+  additionalDirectories?: string[];
 }
 
 export class SdkClaudeAdapter extends ClaudeAdapter {
@@ -107,11 +124,15 @@ export class SdkClaudeAdapter extends ClaudeAdapter {
       ...(options.resumeSessionAt ? { resumeSessionAt: options.resumeSessionAt } : {}),
       ...(options.forkSession ? { forkSession: true } : {}),
       ...(options.claudeBinary ? { pathToClaudeCodeExecutable: options.claudeBinary } : {}),
+      ...(options.appendSystemPrompt
+        ? { systemPrompt: { type: "preset" as const, preset: "claude_code" as const, append: options.appendSystemPrompt } }
+        : {}),
+      ...(options.additionalDirectories?.length ? { additionalDirectories: options.additionalDirectories } : {}),
       // Preserve the full server environment: the CLI resolves subscription
       // OAuth credentials itself, exactly like the stdio transport. (Do NOT
       // inject ANTHROPIC_API_KEY here — it would silently switch sessions
       // from subscription windows to metered API billing.)
-      env: { ...(process.env as Record<string, string>), ...(options.env ?? {}) },
+      env: { ...inheritedEnv(), ...(options.env ?? {}) },
       stderr: (data: string) => this.stderrSink?.(data),
       canUseTool: (toolName, input, cbOptions) =>
         this.handleCanUseTool(toolName, input, cbOptions),

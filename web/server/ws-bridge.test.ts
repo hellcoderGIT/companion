@@ -5557,3 +5557,57 @@ describe("in-flight user turn replay", () => {
     expect(session.authBlocked).toBe(false);
   });
 });
+
+// ─── sendEphemeralToSession ──────────────────────────────────────────────────
+// Session-files listings are pushed as unsequenced snapshots: they're cheap to
+// refetch (GET /api/sessions/:id/files), so they must not take a seq number or
+// a slot in the replay buffer, where they'd crowd out conversation events.
+describe("sendEphemeralToSession", () => {
+  const filesMsg = {
+    type: "session_files" as const,
+    files: [{ path: "a.txt", name: "a.txt", dir: "", size: 1, mtime: 1, kind: "text" as const, mime: "text/plain" }],
+  };
+
+  it("is a no-op for an unknown session", () => {
+    expect(() => bridge.sendEphemeralToSession("nonexistent", filesMsg)).not.toThrow();
+  });
+
+  it("sends the message to every browser socket without a seq", () => {
+    const session = bridge.getOrCreateSession("eph");
+    const b1 = makeBrowserSocket("eph");
+    const b2 = makeBrowserSocket("eph");
+    bridge.handleBrowserOpen(b1, "eph");
+    bridge.handleBrowserOpen(b2, "eph");
+    b1.send.mockClear();
+    b2.send.mockClear();
+    const seqBefore = session.nextEventSeq;
+    const bufferBefore = session.eventBuffer.length;
+
+    bridge.sendEphemeralToSession("eph", filesMsg);
+
+    for (const b of [b1, b2]) {
+      expect(b.send).toHaveBeenCalledTimes(1);
+      const sent = JSON.parse(b.send.mock.calls[0][0]);
+      expect(sent).toEqual(filesMsg);
+      expect(sent).not.toHaveProperty("seq");
+    }
+    // Not sequenced and not buffered for replay.
+    expect(session.nextEventSeq).toBe(seqBefore);
+    expect(session.eventBuffer.length).toBe(bufferBefore);
+  });
+
+  it("keeps delivering to other browsers when one socket's send throws", () => {
+    bridge.getOrCreateSession("eph2");
+    const broken = makeBrowserSocket("eph2");
+    const healthy = makeBrowserSocket("eph2");
+    bridge.handleBrowserOpen(broken, "eph2");
+    bridge.handleBrowserOpen(healthy, "eph2");
+    broken.send.mockImplementation(() => {
+      throw new Error("socket closed");
+    });
+    healthy.send.mockClear();
+
+    expect(() => bridge.sendEphemeralToSession("eph2", filesMsg)).not.toThrow();
+    expect(healthy.send).toHaveBeenCalledTimes(1);
+  });
+});
