@@ -24,6 +24,7 @@ import { discoverCommandsAndSkills } from "./commands-discovery.js";
 import { getSettings } from "./settings-manager.js";
 import { generateSessionTitle } from "./auto-namer.js";
 import { companionBus } from "./event-bus.js";
+import type { RelaunchReason } from "./event-bus-types.js";
 import { CONTAINER_SESSION_FILES_DIR, ensureSessionFilesDir } from "./session-files.js";
 import { metricsCollector } from "./metrics-collector.js";
 import { log } from "./logger.js";
@@ -307,9 +308,10 @@ export class SessionOrchestrator {
       this.prPoller.watch(sessionId, cwd, branch);
     });
 
-    // Auto-relaunch CLI when a browser connects to a session with no CLI
-    companionBus.on("session:relaunch-needed", async ({ sessionId }) => {
-      await this.handleAutoRelaunch(sessionId);
+    // Auto-relaunch a session whose backend is gone (browser opened it, the
+    // user messaged it, or its transport dropped). `reason` gates dormancy.
+    companionBus.on("session:relaunch-needed", async ({ sessionId, reason }) => {
+      await this.handleAutoRelaunch(sessionId, reason);
     });
 
     // Kill CLI process when idle with no browsers for 24 hours.
@@ -908,10 +910,33 @@ export class SessionOrchestrator {
 
   // ── Private: Auto-relaunch ─────────────────────────────────────────────────
 
-  private async handleAutoRelaunch(sessionId: string): Promise<void> {
+  private async handleAutoRelaunch(sessionId: string, reason?: RelaunchReason): Promise<void> {
+    // Already relaunching: this request is a duplicate (e.g. several tabs).
     if (this.relaunchingSet.has(sessionId)) return;
     const info = this.launcher.getSession(sessionId);
-    if (info?.archived) return;
+    if (info?.archived) {
+      log.info("orchestrator", "Skipping relaunch: session is archived", { sessionId, reason });
+      return;
+    }
+
+    // A transport that dropped because we stopped it on purpose (idle-kill,
+    // archive, delete) must stay down. The disconnect debounce that emits this
+    // starts only once the process has exited, so the cancelDisconnectTimer
+    // call made before the kill cannot prevent it; this check does. A browser
+    // open or a message still relaunches an idle-killed session.
+    if (reason === "backend_disconnect" && this.intentionalKills.has(sessionId)) {
+      log.info("orchestrator", "Not relaunching: the CLI was stopped on purpose", { sessionId });
+      return;
+    }
+
+    // A session that was already dead when the server started stays down until
+    // the user asks for it: Reconnect (relaunchSession) or sending a message
+    // (reason "user_message"). Opening it only shows the "CLI disconnected"
+    // bar, so a restart never fires up every old session someone clicks on.
+    if (reason === "browser_open" && this.launcher.isDormant(sessionId)) {
+      log.info("orchestrator", "Not relaunching on open: session has been down since the server started; waiting for Reconnect or a message", { sessionId });
+      return;
+    }
 
     // Auth failures cannot be fixed by relaunching — a `--resume` CLI just hits
     // the same expired/invalid credentials and loops. The PRIMARY auth signal is
@@ -940,10 +965,20 @@ export class SessionOrchestrator {
     this.relaunchingSet.add(sessionId);
 
     await new Promise((r) => setTimeout(r, RELAUNCH_GRACE_MS));
-    if (this.wsBridge.isCliConnected(sessionId)) { this.relaunchingSet.delete(sessionId); return; }
+    if (this.wsBridge.isCliConnected(sessionId)) {
+      log.info("orchestrator", "Skipping relaunch: CLI connected during grace period", { sessionId, reason });
+      this.relaunchingSet.delete(sessionId); return;
+    }
     const freshInfo = this.launcher.getSession(sessionId);
     if (freshInfo && (freshInfo.state === "connected" || freshInfo.state === "running")) {
-      this.relaunchingSet.delete(sessionId); return;
+      // Trust the launcher's live handles, not the persisted state: a state
+      // that says "connected" with nothing attached is a phantom, and skipping
+      // it would leave the session dead with every message stuck in the queue.
+      if (this.launcher.hasLiveTransport(sessionId)) {
+        log.info("orchestrator", "Skipping relaunch: launcher still holds a live transport", { sessionId, reason, state: freshInfo.state });
+        this.relaunchingSet.delete(sessionId); return;
+      }
+      log.warn("orchestrator", "Launcher state says the session is up but no transport is attached; relaunching", { sessionId, reason, state: freshInfo.state });
     }
     // Only check PID liveness if the session is NOT already "exited".
     // After idle-kill or explicit kill(), the PID field stays set but the
@@ -956,11 +991,17 @@ export class SessionOrchestrator {
       if (freshInfo.containerId) {
         const containerState = containerManager.isContainerAlive(freshInfo.containerId);
         if (containerState === "running") {
+          log.info("orchestrator", "Skipping relaunch: container still running", { sessionId, reason, state: freshInfo.state });
           this.relaunchingSet.delete(sessionId);
           return;
         }
       } else if (freshInfo.pid) {
-        try { process.kill(freshInfo.pid, 0); this.relaunchingSet.delete(sessionId); return; } catch {}
+        try {
+          process.kill(freshInfo.pid, 0);
+          log.info("orchestrator", "Skipping relaunch: CLI process still alive", { sessionId, reason, pid: freshInfo.pid, state: freshInfo.state });
+          this.relaunchingSet.delete(sessionId);
+          return;
+        } catch {}
       }
     }
 
@@ -1042,6 +1083,11 @@ export class SessionOrchestrator {
         setTimeout(() => this.relaunchingSet.delete(sessionId), RELAUNCH_COOLDOWN_MS);
       }
     } else {
+      log.info(
+        "orchestrator",
+        freshInfo ? "Skipping relaunch: session is already starting" : "Skipping relaunch: launcher does not know this session",
+        { sessionId, reason },
+      );
       this.relaunchingSet.delete(sessionId);
     }
   }

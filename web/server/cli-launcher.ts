@@ -228,6 +228,9 @@ export class CliLauncher {
    *  SDK owns the child process, so these sessions have no entry in
    *  `this.processes`; kill/relaunch go through the adapter's abort(). */
   private sdkAdapters = new Map<string, SdkClaudeAdapter>();
+  /** Sessions that were already dead when this server started and have not
+   *  been resumed since. Runtime-only: rebuilt by restoreFromDisk on each boot. */
+  private dormant = new Set<string>();
   private store: SessionStore | null = null;
   private recorder: RecorderManager | null = null;
 
@@ -270,6 +273,7 @@ export class CliLauncher {
     if (!data || !Array.isArray(data)) return 0;
 
     let recovered = 0;
+    let staleWithoutProcess = 0;
     for (const info of data) {
       if (this.sessions.has(info.sessionId)) continue;
 
@@ -301,12 +305,25 @@ export class CliLauncher {
             this.sessions.set(info.sessionId, info);
           }
         } else {
+          // No PID and no container: nothing from the previous server
+          // instance can be reattached. Every Agent SDK session lands here
+          // (the SDK owns the child, so spawnSdk persists pid: undefined), and
+          // that child died with the old server. Keeping the saved "connected"
+          // state left a phantom: the orchestrator skips relaunching
+          // "connected" sessions and the UI holds a socket open to each one.
+          info.state = "exited";
+          info.exitCode = -1;
           this.sessions.set(info.sessionId, info);
+          staleWithoutProcess++;
         }
       } else {
         // Already exited
         this.sessions.set(info.sessionId, info);
       }
+
+      // Whatever is dead at boot stays dead until someone asks for it, so a
+      // restart never fires up every old session at once (see isDormant).
+      if (info.state === "exited") this.dormant.add(info.sessionId);
 
       // Avoid reusing ports already owned by recovered host-mode Codex sessions.
       if (
@@ -321,7 +338,39 @@ export class CliLauncher {
     if (recovered > 0) {
       console.log(`[cli-launcher] Recovered ${recovered} live session(s) from disk`);
     }
+    if (staleWithoutProcess > 0) {
+      console.log(
+        `[cli-launcher] Marked ${staleWithoutProcess} session(s) exited on restore: ` +
+        `saved as running but no process or container survived the restart`,
+      );
+      // Write the corrected states back so launcher.json stops claiming they
+      // are connected.
+      this.persistState();
+    }
     return recovered;
+  }
+
+  /**
+   * True for a session that was already dead when this server started and
+   * that nobody has resumed since. Such a session stays down until the user
+   * asks for it (Reconnect, or sending a message); merely opening it in the
+   * browser must not relaunch it, or clicking through a long session list
+   * would start a CLI process for every session looked at. Cleared by
+   * relaunch().
+   */
+  isDormant(sessionId: string): boolean {
+    return this.dormant.has(sessionId);
+  }
+
+  /**
+   * True if this server instance holds a live transport for the session (a
+   * process, Codex WS proxy, or Agent SDK adapter). Unlike `state`, which is
+   * persisted and can be stale, this reflects what is actually attached now.
+   */
+  hasLiveTransport(sessionId: string): boolean {
+    return this.processes.has(sessionId)
+      || this.sdkAdapters.has(sessionId)
+      || this.codexWsProxies.has(sessionId);
   }
 
   /**
@@ -393,6 +442,8 @@ export class CliLauncher {
   async relaunch(sessionId: string): Promise<{ ok: boolean; error?: string }> {
     const info = this.sessions.get(sessionId);
     if (!info) return { ok: false, error: "Session not found" };
+    // Someone asked for this session, so it is no longer dormant.
+    this.dormant.delete(sessionId);
 
     // Kill old process(es) if still alive.
     // Snapshot both handles first because killing the proxy can trigger the
@@ -573,6 +624,14 @@ export class CliLauncher {
 
     const spawnedAt = Date.now();
     adapter.onExit((exitCode) => {
+      // relaunch() aborts the old adapter and spawns the new one synchronously,
+      // so the old adapter's exit lands AFTER its replacement is registered.
+      // Acting on it would delete the live adapter from sdkAdapters and mark a
+      // running session exited (then kill/idle-kill could not reach it).
+      if (this.sdkAdapters.get(sessionId) !== adapter) {
+        console.log(`[cli-launcher] Ignoring exit of replaced SDK adapter for session ${sessionId} (code=${exitCode})`);
+        return;
+      }
       console.log(`[cli-launcher] Session ${sessionId} exited (code=${exitCode}) [sdk transport]`);
       const session = this.sessions.get(sessionId);
       if (session) {
@@ -633,8 +692,8 @@ export class CliLauncher {
       }
     }
 
-    // Experimental switchable transport: run this session through the official
-    // Agent SDK instead of the hand-rolled stdio bridge. Chosen at spawn time,
+    // Switchable transport: run this session through the official Agent SDK
+    // instead of the hand-rolled stdio bridge. Chosen at spawn time,
     // so flipping the setting + Reconnect migrates a session via --resume.
     // Containerized sessions always use stdio (the SDK cannot docker-exec).
     if (!isContainerized && getSettings().claudeTransport === "sdk") {
@@ -1461,6 +1520,7 @@ export class CliLauncher {
     this.processes.delete(sessionId);
     this.codexWsProxies.delete(sessionId);
     this.sessionEnvs.delete(sessionId);
+    this.dormant.delete(sessionId);
     this.persistState();
   }
 
@@ -1475,6 +1535,7 @@ export class CliLauncher {
         this.sessions.delete(id);
         this.sessionEnvs.delete(id);
         this.codexWsProxies.delete(id);
+        this.dormant.delete(id);
         pruned++;
       }
     }

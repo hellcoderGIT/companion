@@ -115,7 +115,12 @@ Full protocol documentation is in `WEBSOCKET_PROTOCOL_REVERSED.md` (named for th
 
 ### Session Lifecycle
 
-Sessions persist to disk (`~/.companion/sessions/`) and survive server restarts. On restart, live CLI processes are detected by PID and given a grace period to reconnect their WebSocket. If they don't, they're killed and relaunched with `--resume` using the CLI's internal session ID.
+Sessions persist to disk (`~/.companion/sessions/`) and survive server restarts. On restart (`CliLauncher.restoreFromDisk`):
+
+- A session whose CLI process is still alive (checked by PID, or by container for Docker Codex WS sessions) is marked `starting` and relaunched with `--resume` after a grace period.
+- Everything else is marked `exited` and **dormant**. That covers dead PIDs and Agent SDK sessions, which have no PID and never survive a restart. Opening a dormant session only shows the "CLI disconnected" bar. It relaunches with `--resume` when the user clicks Reconnect or sends a message. A restart therefore never starts every old session at once.
+
+Whether a session is really up is decided by the launcher's in-memory handles (`hasLiveTransport`), not by the persisted `state`.
 
 ### Raw Protocol Recordings
 

@@ -177,6 +177,10 @@ function createMockLauncher() {
     removeSession: vi.fn(),
     setCLISessionId: vi.fn(),
     getStartingSessions: vi.fn(() => []),
+    // Defaults model a healthy launcher: whatever says "connected" really has a
+    // transport attached, and nothing is dormant (dead since server start).
+    hasLiveTransport: vi.fn(() => true),
+    isDormant: vi.fn(() => false),
   } as any;
 }
 
@@ -1822,9 +1826,11 @@ describe("SessionOrchestrator", () => {
 
     it("skips relaunch when session state is 'connected' after grace", async () => {
       // If the session reconnects (state=connected) during grace, skip relaunch.
+      // "Connected" only counts when the launcher really holds a transport.
       deps.launcher.getSession
         .mockReturnValueOnce({ archived: false } as any) // check archived
         .mockReturnValueOnce({ state: "connected" } as any); // after grace
+      deps.launcher.hasLiveTransport.mockReturnValue(true);
       deps.wsBridge.isCliConnected.mockReturnValue(false);
       orchestrator.initialize();
 
@@ -1832,7 +1838,100 @@ describe("SessionOrchestrator", () => {
       await vi.advanceTimersByTimeAsync(15_000);
       await vi.advanceTimersByTimeAsync(0);
 
+      expect(deps.launcher.hasLiveTransport).toHaveBeenCalledWith("s1");
       expect(deps.launcher.relaunch).not.toHaveBeenCalled();
+    });
+
+    it("relaunches a 'connected' session that has no transport attached", async () => {
+      // Regression: Agent SDK sessions persist state "connected" with no PID.
+      // After a server restart the saved state said "connected" while nothing
+      // was attached, and this guard skipped the relaunch without a log line,
+      // so every message the user typed sat in the queue forever. The launcher's
+      // live handles, not the persisted state, decide whether it is up.
+      deps.launcher.getSession
+        .mockReturnValueOnce({ archived: false } as any) // check archived
+        .mockReturnValueOnce({ state: "connected" } as any); // after grace: phantom
+      deps.launcher.hasLiveTransport.mockReturnValue(false);
+      deps.wsBridge.isCliConnected.mockReturnValue(false);
+      orchestrator.initialize();
+
+      companionBus.emit("session:relaunch-needed", { sessionId: "s1", reason: "user_message" });
+      await vi.advanceTimersByTimeAsync(15_000);
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(deps.launcher.relaunch).toHaveBeenCalledWith("s1");
+    });
+
+    it("does not relaunch a dormant session merely because a browser opened it", async () => {
+      // A session already dead when the server started stays down until the
+      // user asks for it. Opening it shows the Reconnect bar only, so clicking
+      // through a long session list after a restart starts no CLI processes.
+      deps.launcher.getSession.mockReturnValue({ archived: false, state: "exited" } as any);
+      deps.launcher.isDormant.mockReturnValue(true);
+      deps.wsBridge.isCliConnected.mockReturnValue(false);
+      orchestrator.initialize();
+
+      companionBus.emit("session:relaunch-needed", { sessionId: "s1", reason: "browser_open" });
+      await vi.advanceTimersByTimeAsync(15_000);
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(deps.launcher.isDormant).toHaveBeenCalledWith("s1");
+      expect(deps.launcher.relaunch).not.toHaveBeenCalled();
+    });
+
+    it("relaunches a dormant session when the user sends it a message", async () => {
+      // Sending a message is an explicit request to resume: the dormant gate
+      // only applies to browser_open, so the queued message reaches the CLI.
+      deps.launcher.getSession.mockReturnValue({ archived: false, state: "exited" } as any);
+      deps.launcher.isDormant.mockReturnValue(true);
+      deps.wsBridge.isCliConnected.mockReturnValue(false);
+      orchestrator.initialize();
+
+      companionBus.emit("session:relaunch-needed", { sessionId: "s1", reason: "user_message" });
+      await vi.advanceTimersByTimeAsync(15_000);
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(deps.launcher.relaunch).toHaveBeenCalledWith("s1");
+    });
+
+    it("does not relaunch after an idle-kill when the transport drop is reported", async () => {
+      // Idle-kill stops the CLI on purpose. The bridge reports the resulting
+      // transport drop (reason "backend_disconnect") after its debounce, which
+      // starts only once the process has exited, so cancelDisconnectTimer
+      // before the kill cannot stop it. Without this guard the session came
+      // straight back about 5s after being idle-killed.
+      deps.launcher.getSession.mockReturnValue({ archived: false, state: "exited" } as any);
+      deps.wsBridge.isCliConnected.mockReturnValue(false);
+      orchestrator.initialize();
+
+      companionBus.emit("session:idle-kill", { sessionId: "s1" });
+      await vi.advanceTimersByTimeAsync(0);
+      companionBus.emit("session:relaunch-needed", { sessionId: "s1", reason: "backend_disconnect" });
+      await vi.advanceTimersByTimeAsync(15_000);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(deps.launcher.relaunch).not.toHaveBeenCalled();
+
+      // The user coming back (opening it) still brings it up.
+      companionBus.emit("session:relaunch-needed", { sessionId: "s1", reason: "browser_open" });
+      await vi.advanceTimersByTimeAsync(15_000);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(deps.launcher.relaunch).toHaveBeenCalledWith("s1");
+    });
+
+    it("still relaunches on open when the session died during this server's lifetime", async () => {
+      // Dormancy is only for sessions dead since boot. A session that crashed
+      // while this server ran (not dormant) keeps the old behaviour: opening
+      // it brings it back.
+      deps.launcher.getSession.mockReturnValue({ archived: false, state: "exited" } as any);
+      deps.launcher.isDormant.mockReturnValue(false);
+      deps.wsBridge.isCliConnected.mockReturnValue(false);
+      orchestrator.initialize();
+
+      companionBus.emit("session:relaunch-needed", { sessionId: "s1", reason: "browser_open" });
+      await vi.advanceTimersByTimeAsync(15_000);
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(deps.launcher.relaunch).toHaveBeenCalledWith("s1");
     });
 
     it("skips relaunch when session is still starting", async () => {

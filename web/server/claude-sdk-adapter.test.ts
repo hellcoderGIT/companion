@@ -307,6 +307,14 @@ describe("SdkClaudeAdapter", () => {
     await vi.waitFor(() => expect(exits).toEqual([143]));
   });
 
+  it("counts as a server-owned process transport, not the legacy WebSocket", () => {
+    // The bridge keys attach-time queue flush, disconnect handling and turn
+    // replay on usesProcessTransport(). It returned false for the SDK, so SDK
+    // sessions were handled like the legacy --sdk-url WebSocket transport.
+    const { adapter } = makeAdapter();
+    expect(adapter.usesProcessTransport()).toBe(true);
+  });
+
   it("queues messages sent before attach and flushes them on attach", async () => {
     const q = new MockQuery();
     mockState.lastQuery = q;

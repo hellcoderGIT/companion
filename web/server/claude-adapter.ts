@@ -1020,9 +1020,16 @@ export class ClaudeAdapter implements IBackendAdapter {
     }
   }
 
-  /** True when this adapter owns the child process via stdio (vs legacy WS). */
+  /**
+   * True when the server owns the CLI process: stdio, or the Agent SDK (whose
+   * child the SDK spawns for us). False only for the legacy `--sdk-url`
+   * WebSocket, where the CLI dials back in. The bridge keys its lifecycle on
+   * this: for owned transports, attaching the adapter is the transport-open
+   * event (advance the state machine, flush queued messages, replay an
+   * unanswered turn) and a disconnect means the process is gone.
+   */
   usesProcessTransport(): boolean {
-    return this.transportKind === "stdio";
+    return this.transportKind !== "websocket";
   }
 
   // -- IBackendAdapter: Event registration ------------------------------------
