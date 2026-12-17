@@ -41,7 +41,7 @@ export function registerSettingsRoutes(api: Hono): void {
       keepaliveDetachedSessions: settings.keepaliveDetachedSessions,
       wedgeKillEnabled: settings.wedgeKillEnabled,
       silenceProbeEnabled: settings.silenceProbeEnabled,
-      claudeTransport: settings.claudeTransport ?? "stdio",
+      claudeTransport: settings.claudeTransport ?? "sdk",
       cliBridgeMode: settings.cliBridgeMode,
     });
   });
@@ -360,7 +360,7 @@ export function registerSettingsRoutes(api: Hono): void {
       keepaliveDetachedSessions: settings.keepaliveDetachedSessions,
       wedgeKillEnabled: settings.wedgeKillEnabled,
       silenceProbeEnabled: settings.silenceProbeEnabled,
-      claudeTransport: settings.claudeTransport ?? "stdio",
+      claudeTransport: settings.claudeTransport ?? "sdk",
       cliBridgeMode: settings.cliBridgeMode,
     });
   });

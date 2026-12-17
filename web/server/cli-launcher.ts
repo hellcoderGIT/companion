@@ -692,8 +692,8 @@ export class CliLauncher {
       }
     }
 
-    // Switchable transport: run this session through the official Agent SDK
-    // instead of the hand-rolled stdio bridge. Chosen at spawn time,
+    // Default transport: run this session through the official Agent SDK; the
+    // hand-rolled stdio bridge below is the opt-out. Chosen at spawn time,
     // so flipping the setting + Reconnect migrates a session via --resume.
     // Containerized sessions always use stdio (the SDK cannot docker-exec).
     if (!isContainerized && getSettings().claudeTransport === "sdk") {

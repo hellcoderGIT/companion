@@ -174,6 +174,11 @@ beforeEach(() => {
   // settings.json. Point at a temp path so persistence doesn't leak.
   tempDir = mkdtempSync(join(tmpdir(), "launcher-test-"));
   resetSettings(join(tempDir, "settings.json"));
+  // The Agent SDK is the default Claude transport, but most launcher tests
+  // exercise the stdio bridge (argv, env, Bun.spawn lifecycle), which is still
+  // the opt-out and what containerized sessions use. Pin it here; the SDK
+  // transport block below switches to "sdk" and also checks the default.
+  updateSettings({ claudeTransport: "stdio" });
   store = new SessionStore(tempDir);
   launcher = new CliLauncher();
   launcher.setStore(store);
@@ -1629,6 +1634,15 @@ describe("SDK transport spawn", () => {
   beforeEach(() => {
     sdkMockState.instances.length = 0;
     updateSettings({ claudeTransport: "sdk" });
+  });
+
+  it("is the default transport when settings say nothing about it", () => {
+    // Fresh settings file: no claudeTransport key at all, as on a new install
+    // or one that never touched the toggle. Claude sessions must go via the SDK.
+    resetSettings(join(tempDir, "fresh-settings.json"));
+    launcher.launch({ cwd: "/tmp" });
+    expect(sdkMockState.instances).toHaveLength(1);
+    expect(mockSpawn).not.toHaveBeenCalled();
   });
 
   it("spawns via SdkClaudeAdapter instead of Bun.spawn and marks the session connected", () => {

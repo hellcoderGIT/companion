@@ -404,21 +404,53 @@ describe("SettingsPage", () => {
   });
 
   // The Agent SDK transport toggle switches which layer drives Claude
-  // sessions (companion's stdio bridge vs @anthropic-ai/claude-agent-sdk).
-  // Applied at spawn/relaunch time; default must stay "stdio".
-  it("toggles the Agent SDK transport and persists claudeTransport via updateSettings", async () => {
+  // sessions (@anthropic-ai/claude-agent-sdk vs companion's stdio bridge).
+  // Applied at spawn/relaunch time; the SDK is the default and turning the
+  // toggle off is the stdio opt-out.
+  it("defaults to the Agent SDK transport and persists the stdio opt-out", async () => {
     render(<SettingsPage />);
     await screen.findByText("Anthropic key configured");
 
     const toggle = screen.getByRole("switch", { name: /Use Agent SDK transport/i });
-    // Default is the stdio bridge (aria-checked=false → not on SDK).
-    expect(toggle).toHaveAttribute("aria-checked", "false");
+    // Default is the SDK (aria-checked=true).
+    expect(toggle).toHaveAttribute("aria-checked", "true");
 
     fireEvent.click(toggle);
     await waitFor(() => {
-      expect(mockApi.updateSettings).toHaveBeenCalledWith({ claudeTransport: "sdk" });
+      expect(mockApi.updateSettings).toHaveBeenCalledWith({ claudeTransport: "stdio" });
     });
-    expect(toggle).toHaveAttribute("aria-checked", "true");
+    expect(toggle).toHaveAttribute("aria-checked", "false");
+  });
+
+  it("no longer labels the Agent SDK transport as experimental", async () => {
+    // The SDK is the default transport now, so the toggle must not call it
+    // experimental (neither visibly nor in its accessible name).
+    render(<SettingsPage />);
+    await screen.findByText("Anthropic key configured");
+
+    const toggle = screen.getByRole("switch", { name: "Use Agent SDK transport" });
+    expect(toggle.textContent).not.toMatch(/experimental/i);
+  });
+
+  it("reflects a claudeTransport=stdio opt-out loaded from the server", async () => {
+    mockApi.getSettings.mockResolvedValueOnce({
+      anthropicApiKeyConfigured: true,
+      anthropicModel: "claude-sonnet-4-6",
+      linearApiKeyConfigured: false,
+      linearAutoTransition: false,
+      linearAutoTransitionStateName: "",
+      updateChannel: "stable",
+      publicUrl: "",
+      proactiveKeepaliveEnabled: true,
+      wedgeKillEnabled: true,
+      silenceProbeEnabled: true,
+      claudeTransport: "stdio",
+    });
+    render(<SettingsPage />);
+    await screen.findByText("Anthropic key configured");
+
+    const toggle = screen.getByRole("switch", { name: /Use Agent SDK transport/i });
+    expect(toggle).toHaveAttribute("aria-checked", "false");
   });
 
   it("reflects claudeTransport=sdk loaded from the server", async () => {
