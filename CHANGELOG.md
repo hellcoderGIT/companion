@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.130.0](https://github.com/hellcoderGIT/companion/compare/companion-v0.129.0...companion-v0.130.0) (2026-12-17)
+
+
+### Features
+
+* **settings:** make the Agent SDK the default Claude transport ([fd98bb8](https://github.com/hellcoderGIT/companion/commit/fd98bb8bffd853b5fe89e53ded875cb97980c992))
+
+
+### Bug Fixes
+
+* **sessions:** SDK sessions stuck as phantom "connected" after a restart ([572e54c](https://github.com/hellcoderGIT/companion/commit/572e54ce789380d2efb22ffe847303ad8289d511))
+
 ## [0.129.0](https://github.com/hellcoderGIT/companion/compare/companion-v0.128.1...companion-v0.129.0) (2026-12-17)
 
 
