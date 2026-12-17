@@ -1373,6 +1373,79 @@ describe("persistence", () => {
       expect(session).toBeDefined();
       expect(session?.state).toBe("exited");
     });
+
+    it("marks sessions with no PID and no container exited, and persists it", () => {
+      // Regression: Agent SDK sessions are saved as "connected" with no PID
+      // (the SDK owns the child). On restart there was nothing to check, so the
+      // saved "connected" survived. The orchestrator then skipped every
+      // relaunch request for a "connected" session, messages piled up in the
+      // queue, and the UI kept a socket open to each phantom. With no process
+      // and no container nothing can be reattached, so the session is exited.
+      // "starting" without a PID is just as unreattachable.
+      store.saveLauncher([
+        { sessionId: "sdk-phantom", state: "connected", cwd: "/tmp/project", createdAt: Date.now(), cliSessionId: "cli-sdk" },
+        { sessionId: "sdk-starting", state: "starting", cwd: "/tmp/project", createdAt: Date.now() },
+      ]);
+
+      const newLauncher = new CliLauncher();
+      newLauncher.setStore(store);
+      const recovered = newLauncher.restoreFromDisk();
+
+      expect(recovered).toBe(0);
+      for (const id of ["sdk-phantom", "sdk-starting"]) {
+        const session = newLauncher.getSession(id);
+        expect(session?.state).toBe("exited");
+        expect(session?.exitCode).toBe(-1);
+      }
+      // The resume id survives, so a later relaunch continues the conversation.
+      expect(newLauncher.getSession("sdk-phantom")?.cliSessionId).toBe("cli-sdk");
+      // Written back, so launcher.json no longer claims they are connected.
+      const saved = store.loadLauncher<Array<{ sessionId: string; state: string }>>()!;
+      expect(saved.find((s) => s.sessionId === "sdk-phantom")?.state).toBe("exited");
+      expect(saved.find((s) => s.sessionId === "sdk-starting")?.state).toBe("exited");
+    });
+
+    it("marks every session that is dead at boot dormant, and only those", () => {
+      // Dormant = down since the server started and not resumed yet. Opening a
+      // dormant session must not relaunch it (the orchestrator checks this),
+      // so a restart never starts CLI processes for every old session. A live
+      // PID is reattachable and goes to "starting" instead, never dormant.
+      store.saveLauncher([
+        { sessionId: "no-process", state: "connected", cwd: "/tmp", createdAt: Date.now() },
+        { sessionId: "dead-pid", state: "connected", pid: 11111, cwd: "/tmp", createdAt: Date.now() },
+        { sessionId: "live-pid", state: "connected", pid: 22222, cwd: "/tmp", createdAt: Date.now() },
+        { sessionId: "was-exited", state: "exited", exitCode: 0, cwd: "/tmp", createdAt: Date.now() },
+      ]);
+      const killSpy = vi.spyOn(process, "kill").mockImplementation(((pid: number, signal?: string | number) => {
+        if (signal === 0 && pid === 11111) throw new Error("ESRCH");
+        return true;
+      }) as any);
+
+      const newLauncher = new CliLauncher();
+      newLauncher.setStore(store);
+      newLauncher.restoreFromDisk();
+
+      expect(newLauncher.isDormant("no-process")).toBe(true);
+      expect(newLauncher.isDormant("dead-pid")).toBe(true);
+      expect(newLauncher.isDormant("was-exited")).toBe(true);
+      expect(newLauncher.getSession("live-pid")?.state).toBe("starting");
+      expect(newLauncher.isDormant("live-pid")).toBe(false);
+
+      killSpy.mockRestore();
+    });
+
+    it("leaves no live transport behind for restored sessions", () => {
+      // hasLiveTransport reflects handles held by THIS server instance. A
+      // restored session has none until it is relaunched, whatever its saved
+      // state says. The orchestrator relies on this to spot phantoms.
+      store.saveLauncher([
+        { sessionId: "restored", state: "connected", cwd: "/tmp", createdAt: Date.now() },
+      ]);
+      const newLauncher = new CliLauncher();
+      newLauncher.setStore(store);
+      newLauncher.restoreFromDisk();
+      expect(newLauncher.hasLiveTransport("restored")).toBe(false);
+    });
   });
 });
 
@@ -1615,6 +1688,55 @@ describe("SDK transport spawn", () => {
     await launcher.relaunch("test-session-id");
     expect(sdkMockState.instances).toHaveLength(2);
     expect(sdkMockState.instances[0].abort).toHaveBeenCalledOnce();
+  });
+
+  it("ignores the exit of an SDK adapter that a relaunch already replaced", async () => {
+    // relaunch() aborts the old adapter and registers the new one at once, so
+    // the old adapter's exit arrives late. Acting on it used to delete the live
+    // adapter and mark the running session exited, after which kill() and
+    // idle-kill could no longer reach it.
+    const exited: string[] = [];
+    companionBus.on("session:exited", ({ sessionId }) => { exited.push(sessionId); });
+    launcher.launch({ cwd: "/tmp" });
+    await launcher.relaunch("test-session-id");
+    expect(sdkMockState.instances).toHaveLength(2);
+
+    // The aborted first adapter reports its exit (143) after the relaunch.
+    sdkMockState.instances[0].exitCb?.(143);
+    await new Promise((r) => setTimeout(r, 10));
+
+    expect(launcher.getSession("test-session-id")?.state).toBe("connected");
+    expect(launcher.hasLiveTransport("test-session-id")).toBe(true);
+    expect(exited).toEqual([]);
+    // kill() still reaches the live adapter.
+    await launcher.kill("test-session-id");
+    expect(sdkMockState.instances[1].abort).toHaveBeenCalledOnce();
+  });
+
+  it("an SDK session restored after a restart is exited and dormant, and relaunch revives it", async () => {
+    // End-to-end version of the production bug: launch over the SDK (saved
+    // as connected with no PID), "restart" by restoring into a fresh launcher,
+    // then resume. Before the fix the restored session stayed "connected" with
+    // nothing attached, and only the Reconnect button could revive it.
+    launcher.launch({ cwd: "/tmp" });
+    launcher.setCLISessionId("test-session-id", "internal-sdk");
+    expect(launcher.hasLiveTransport("test-session-id")).toBe(true);
+    expect(store.loadLauncher<Array<{ state: string; pid?: number }>>()![0]).toMatchObject({ state: "connected" });
+
+    const restarted = new CliLauncher();
+    restarted.setStore(store);
+    restarted.restoreFromDisk();
+    expect(restarted.getSession("test-session-id")?.state).toBe("exited");
+    expect(restarted.hasLiveTransport("test-session-id")).toBe(false);
+    expect(restarted.isDormant("test-session-id")).toBe(true);
+
+    // Reconnect / a sent message relaunches it with --resume and ends dormancy.
+    const result = await restarted.relaunch("test-session-id");
+    expect(result.ok).toBe(true);
+    expect(sdkMockState.instances.at(-1)?.attachOptions?.resume).toBe("internal-sdk");
+    expect(restarted.getSession("test-session-id")?.state).toBe("connected");
+    expect(restarted.hasLiveTransport("test-session-id")).toBe(true);
+    expect(restarted.isDormant("test-session-id")).toBe(false);
   });
 
   it("containerized sessions stay on the stdio transport even with the SDK setting on", () => {

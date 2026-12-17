@@ -499,7 +499,7 @@ export class WsBridge {
     // The legacy `--sdk-url` Claude transport has the CLI dial back in over a
     // WebSocket, so its lifecycle (state machine advance, disconnect debounce)
     // is driven by handleCLIOpen/handleCLIClose. Every other adapter — Codex,
-    // and the stdio stream-json Claude transport — has the server own the
+    // and the stdio and Agent SDK Claude transports — has the server own the
     // process, so attachment IS the transport-open event and disconnect is a
     // process-exit, handled here like Codex.
     const isLegacyWsClaude = adapter instanceof ClaudeAdapter && !adapter.usesProcessTransport();
@@ -820,7 +820,7 @@ export class WsBridge {
 
         // Request auto-relaunch regardless of browser state — proactive
         // keepalive in the orchestrator ensures headless sessions stay alive.
-        companionBus.emit("session:relaunch-needed", { sessionId });
+        companionBus.emit("session:relaunch-needed", { sessionId, reason: "backend_disconnect" });
       }, WsBridge.CODEX_DISCONNECT_DEBOUNCE_MS));
     });
 
@@ -1129,7 +1129,7 @@ export class WsBridge {
 
       // Request auto-relaunch regardless of browser state — the proactive
       // keepalive in the orchestrator ensures headless sessions stay alive.
-      companionBus.emit("session:relaunch-needed", { sessionId });
+      companionBus.emit("session:relaunch-needed", { sessionId, reason: "backend_disconnect" });
     }, WsBridge.DISCONNECT_DEBOUNCE_MS));
   }
 
@@ -1194,7 +1194,7 @@ export class WsBridge {
         browsers: session.browserSockets.size,
       });
       this.sendToBrowser(ws, { type: "cli_disconnected" });
-      companionBus.emit("session:relaunch-needed", { sessionId });
+      companionBus.emit("session:relaunch-needed", { sessionId, reason: "browser_open" });
     }
   }
 
@@ -1469,7 +1469,7 @@ export class WsBridge {
           log.info("ws-bridge", "User message in terminated session; requesting relaunch", {
             sessionId: session.id,
           });
-          companionBus.emit("session:relaunch-needed", { sessionId: session.id });
+          companionBus.emit("session:relaunch-needed", { sessionId: session.id, reason: "user_message" });
         }
       }
       this.persistSession(session);

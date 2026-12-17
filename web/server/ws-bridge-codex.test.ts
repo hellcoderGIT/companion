@@ -956,7 +956,7 @@ describe("attachCodexAdapterHandlers", () => {
 
     adapter._trigger("onDisconnect", undefined);
 
-    expect(onRelaunchNeeded).toHaveBeenCalledWith({ sessionId: "test-session" });
+    expect(onRelaunchNeeded).toHaveBeenCalledWith({ sessionId: "test-session", reason: "backend_disconnect" });
   });
 
   it("onDisconnect does NOT auto-relaunch when no browsers are connected", () => {

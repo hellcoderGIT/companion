@@ -192,7 +192,7 @@ export function attachCodexAdapterHandlers(
     // at a dead session when the transport drops mid-conversation).
     if (session.browserSockets.size > 0) {
       console.log(`[ws-bridge] Auto-relaunching Codex for session ${sessionId} (${session.browserSockets.size} browser(s) connected)`);
-      companionBus.emit("session:relaunch-needed", { sessionId });
+      companionBus.emit("session:relaunch-needed", { sessionId, reason: "backend_disconnect" });
     }
   });
 

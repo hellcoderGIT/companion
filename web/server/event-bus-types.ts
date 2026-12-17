@@ -6,6 +6,15 @@ import type { CodexAdapter } from "./codex-adapter.js";
 import type { ClaudeAdapter } from "./claude-adapter.js";
 import type { SessionPhase } from "./session-state-machine.js";
 
+/** Why `session:relaunch-needed` was emitted. */
+export type RelaunchReason =
+  /** A browser attached to a session whose backend is gone. */
+  | "browser_open"
+  /** The user sent a message to a session whose backend is gone. */
+  | "user_message"
+  /** A running backend's transport dropped (crash, wedge, kill). */
+  | "backend_disconnect";
+
 export interface CompanionEventMap {
   // ── Session lifecycle ──────────────────────────────────────────────
 
@@ -27,8 +36,11 @@ export interface CompanionEventMap {
    *  resources (e.g. the session files folder) clean up on this. */
   "session:deleted": { sessionId: string };
 
-  /** CLI WebSocket disconnected and a browser needs a relaunch. */
-  "session:relaunch-needed": { sessionId: string };
+  /** A session's backend is gone and something wants it running again.
+   *  `reason` says what asked: the orchestrator treats a browser merely opening
+   *  a session differently from the user sending it a message (see
+   *  CliLauncher.isDormant). */
+  "session:relaunch-needed": { sessionId: string; reason?: RelaunchReason };
 
   /** Idle-kill threshold reached with no connected browsers. */
   "session:idle-kill": { sessionId: string };

@@ -47,6 +47,7 @@ vi.mock("./settings-manager.js", () => ({
 }));
 
 import { WsBridge, type SocketData } from "./ws-bridge.js";
+import { ClaudeAdapter } from "./claude-adapter.js";
 import { SessionStore } from "./session-store.js";
 import { containerManager } from "./container-manager.js";
 import { companionBus } from "./event-bus.js";
@@ -1295,13 +1296,15 @@ describe("Browser handlers", () => {
 
   it("handleBrowserOpen: triggers relaunch callback when CLI is dead", () => {
     const relaunchCb = vi.fn();
-    companionBus.on("session:relaunch-needed", ({ sessionId }) => relaunchCb(sessionId));
+    companionBus.on("session:relaunch-needed", ({ sessionId, reason }) => relaunchCb(sessionId, reason));
 
     bridge.getOrCreateSession("s1");
     const browser = makeBrowserSocket("s1");
     bridge.handleBrowserOpen(browser, "s1");
 
-    expect(relaunchCb).toHaveBeenCalledWith("s1");
+    // Tagged "browser_open" so the orchestrator can leave a session that was
+    // already down at server start dormant on mere open (see isDormant).
+    expect(relaunchCb).toHaveBeenCalledWith("s1", "browser_open");
 
     // Also sends cli_disconnected
     const calls = browser.send.mock.calls.map(([arg]: [string]) => JSON.parse(arg));
@@ -1961,7 +1964,7 @@ describe("CLI message routing", () => {
    */
   it("user_message in a terminated session requests a relaunch", async () => {
     const relaunchCb = vi.fn();
-    companionBus.on("session:relaunch-needed", ({ sessionId }) => relaunchCb(sessionId));
+    companionBus.on("session:relaunch-needed", ({ sessionId, reason }) => relaunchCb(sessionId, reason));
 
     const cli = makeCliSocket("s1");
     bridge.handleCLIOpen(cli, "s1");
@@ -1981,7 +1984,9 @@ describe("CLI message routing", () => {
       content: "still working?",
     }));
 
-    expect(relaunchCb).toHaveBeenCalledWith("s1");
+    // Tagged "user_message": an explicit request to resume, honoured even for
+    // a session that has been dormant since the server started.
+    expect(relaunchCb).toHaveBeenCalledWith("s1", "user_message");
     // The message must still be preserved for replay, not dropped in favour of
     // the relaunch.
     expect(session.inFlightUserTurn).toBeTruthy();
@@ -2018,6 +2023,71 @@ describe("CLI message routing", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  /**
+   * Regression: Agent SDK Claude sessions were treated as the legacy
+   * `--sdk-url` WebSocket transport, because SdkClaudeAdapter extends
+   * ClaudeAdapter and usesProcessTransport() only said true for stdio. The
+   * bridge then waited for a CLI WebSocket open that never comes, so on
+   * (re)attach it did not flush queued messages: a message typed into a dead
+   * session relaunched the CLI and then sat in the queue until the user sent
+   * another one. Its disconnects were ignored too.
+   */
+  describe("Agent SDK Claude adapter is a server-owned transport", () => {
+    // A real ClaudeAdapter with the SDK transport kind; transport I/O stubbed.
+    class FakeSdkAdapter extends ClaudeAdapter {
+      sent: Array<{ type: string }> = [];
+      constructor(sessionId: string) {
+        super(sessionId);
+        this.transportKind = "sdk";
+      }
+      override isConnected(): boolean { return true; }
+      override send(msg: Parameters<ClaudeAdapter["send"]>[0]): boolean {
+        this.sent.push(msg as { type: string });
+        return true;
+      }
+      fireDisconnect(): void { this.disconnectCb?.(); }
+    }
+
+    it("flushes messages queued while the session was dead when the adapter attaches", async () => {
+      // A session whose CLI is gone, as after a server restart: no backend
+      // adapter, state machine terminated.
+      const session = bridge.getOrCreateSession("s1", "claude");
+      session.backendAdapter = null;
+      session.stateMachine.transition("terminated", "test_dead");
+      const browser = makeBrowserSocket("s1");
+      bridge.handleBrowserOpen(browser, "s1");
+      // No backend attached: the message is queued.
+      await bridge.handleBrowserMessage(browser, JSON.stringify({ type: "user_message", content: "are you there?" }));
+      expect(session.pendingMessages.length).toBe(1);
+
+      const adapter = new FakeSdkAdapter("s1");
+      bridge.attachBackendAdapter("s1", adapter, "claude");
+
+      expect(adapter.sent.map((m) => m.type)).toContain("user_message");
+      expect(bridge.getSession("s1")!.pendingMessages).toEqual([]);
+    });
+
+    it("turns an SDK disconnect into the reconnect banner and a relaunch request", async () => {
+      vi.useFakeTimers();
+      try {
+        const reasons: Array<string | undefined> = [];
+        companionBus.on("session:relaunch-needed", ({ reason }) => { reasons.push(reason); });
+        bridge.getOrCreateSession("s1", "claude");
+        const adapter = new FakeSdkAdapter("s1");
+        bridge.attachBackendAdapter("s1", adapter, "claude");
+
+        adapter.fireDisconnect();
+        await vi.advanceTimersByTimeAsync(10_000);
+
+        expect(bridge.getSession("s1")!.backendAdapter).toBeNull();
+        expect(bridge.getSession("s1")!.stateMachine.phase).toBe("terminated");
+        expect(reasons).toEqual(["backend_disconnect"]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 
   /**
