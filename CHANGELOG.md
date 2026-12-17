@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.129.0](https://github.com/hellcoderGIT/companion/compare/companion-v0.128.1...companion-v0.129.0) (2026-12-17)
+
+
+### Features
+
+* **sessions:** list files a session wrote outside its files folder ([#156](https://github.com/hellcoderGIT/companion/issues/156)) ([e86d364](https://github.com/hellcoderGIT/companion/commit/e86d3648c5ae97a8c574e514287e4b143b93e968))
+
+
+### Bug Fixes
+
+* **codex:** restore the ws dependency the Codex WebSocket proxy needs ([#155](https://github.com/hellcoderGIT/companion/issues/155)) ([30d021f](https://github.com/hellcoderGIT/companion/commit/30d021f2f2671ccfe45c4956b274c798098926c4))
+
 ## [0.128.1](https://github.com/hellcoderGIT/companion/compare/companion-v0.128.0...companion-v0.128.1) (2026-12-17)
 
 
