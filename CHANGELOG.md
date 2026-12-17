@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.128.0](https://github.com/hellcoderGIT/companion/compare/companion-v0.127.1...companion-v0.128.0) (2026-12-17)
+
+
+### Features
+
+* **sessions:** per-session files panel with preview, download and delete ([7cf868c](https://github.com/hellcoderGIT/companion/commit/7cf868c9bfc545b69013aecbe70fdc69a1ff26e8))
+
+
+### Bug Fixes
+
+* **codex:** send developerInstructions so Codex follows the companion's system prompt ([7cf868c](https://github.com/hellcoderGIT/companion/commit/7cf868c9bfc545b69013aecbe70fdc69a1ff26e8))
+* **deps:** un-pin @codemirror/view so syntax highlighting works again ([7cf868c](https://github.com/hellcoderGIT/companion/commit/7cf868c9bfc545b69013aecbe70fdc69a1ff26e8))
+* **server:** flag Bun &lt; 1.4.5 as the cause of idle sessions dropping on page load ([#152](https://github.com/hellcoderGIT/companion/issues/152)) ([4fe799b](https://github.com/hellcoderGIT/companion/commit/4fe799b56252a6341152c5c00cd23760512af03e))
+
 ## [0.127.1](https://github.com/hellcoderGIT/companion/compare/companion-v0.127.0...companion-v0.127.1) (2026-12-09)
 
 
