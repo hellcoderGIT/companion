@@ -539,6 +539,8 @@ export interface AppSettings {
   claudeCliAvailable: boolean;
   publicUrl: string;
   updateChannel: "stable" | "prerelease";
+  /** What to do at session start when the branch is behind its remote. */
+  behindRemoteMode?: "ask" | "pull" | "skip";
   dockerAutoUpdate: boolean;
   proactiveKeepaliveEnabled: boolean;
   /** When false, a CLI whose stdout closes but does not exit is left alone instead of killed. */
@@ -1235,6 +1237,7 @@ export const api = {
     magicUiModel?: string;
     publicUrl?: string;
     updateChannel?: "stable" | "prerelease";
+    behindRemoteMode?: "ask" | "pull" | "skip";
     dockerAutoUpdate?: boolean;
     proactiveKeepaliveEnabled?: boolean;
     wedgeKillEnabled?: boolean;
@@ -1354,6 +1357,10 @@ export const api = {
     post<{
       success: boolean;
       output: string;
+      /** Uncommitted changes were stashed around the fast-forward and re-applied cleanly. */
+      autostashed?: boolean;
+      /** Files whose local edits conflict with incoming commits (nothing was pulled). */
+      conflictingFiles?: string[];
       git_ahead: number;
       git_behind: number;
     }>("/git/pull", { cwd }),

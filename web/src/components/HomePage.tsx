@@ -201,6 +201,8 @@ export function HomePage() {
   const [pullPrompt, setPullPrompt] = useState<{ behind: number; branchName: string } | null>(null);
   const [pulling, setPulling] = useState(false);
   const [pullError, setPullError] = useState("");
+  /** Settings → "Branch behind remote": ask (prompt) / pull (auto, never blocks) / skip. */
+  const [behindRemoteMode, setBehindRemoteMode] = useState<"ask" | "pull" | "skip">("ask");
 
   const [caretPos, setCaretPos] = useState(0);
   const pendingSelectionRef = useRef<number | null>(null);
@@ -248,6 +250,7 @@ export function HomePage() {
     api.getBackends().then(setBackends).catch(() => {});
     api.getSettings().then((s) => {
       setLinearConfigured(s.linearApiKeyConfigured);
+      if (s.behindRemoteMode === "pull" || s.behindRemoteMode === "skip") setBehindRemoteMode(s.behindRemoteMode);
     }).catch(() => {});
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -647,12 +650,27 @@ export function HomePage() {
 
     // Branch freshness check: warn if behind remote
     // Only offer pull when the effective branch is the currently checked-out branch,
-    // since git pull operates on the checked-out branch
-    if (gitRepoInfo) {
+    // since git pull operates on the checked-out branch.
+    // Worktree sessions never pull the main checkout: the server fetches and
+    // bases the new worktree on the upstream tip (see ensureWorktree), so the
+    // (often dirty) main working tree is left alone.
+    if (gitRepoInfo && !useWorktree) {
       const effectiveBranch = selectedBranch || gitRepoInfo.currentBranch;
       if (effectiveBranch && effectiveBranch === gitRepoInfo.currentBranch) {
         const branchInfo = branches.find(b => b.name === effectiveBranch && !b.isRemote);
         if (branchInfo && branchInfo.behind > 0) {
+          const behindLabel = `\`${effectiveBranch}\` is ${branchInfo.behind} commit${branchInfo.behind !== 1 ? "s" : ""} behind remote`;
+          if (behindRemoteMode === "skip") {
+            await doCreateSession(msg, undefined, `${behindLabel}; pull skipped (Settings → Branch behind remote). The session runs on the local state.`);
+            return;
+          }
+          if (behindRemoteMode === "pull") {
+            // Never block: try the pull, and on failure start on the local state
+            // with a non-blocking notice in the new session.
+            const notice = await tryPullForNotice(behindLabel);
+            await doCreateSession(msg, undefined, notice ?? undefined);
+            return;
+          }
           setPullPrompt({ behind: branchInfo.behind, branchName: effectiveBranch });
           return; // Pause — user must choose pull/skip/cancel
         }
@@ -662,9 +680,24 @@ export function HomePage() {
     await doCreateSession(msg);
   }
 
+  /** Pulls the working directory; returns a notice to show in the session if it didn't fully work. */
+  async function tryPullForNotice(behindLabel: string): Promise<string | null> {
+    const pullCwd = cwd || gitRepoInfo?.repoRoot;
+    if (!pullCwd) return null;
+    try {
+      const result = await api.gitPull(pullCwd);
+      if (result.success) return null;
+      return `${behindLabel}; pull failed, so the session started on the local state.\n${result.output || "Pull failed"}`;
+    } catch (e: unknown) {
+      return `${behindLabel}; pull failed, so the session started on the local state.\n${e instanceof Error ? e.message : String(e)}`;
+    }
+  }
+
   async function doCreateSession(
     msg: string,
     launchOverride?: SessionLaunchOverride,
+    /** Non-blocking notice to show at the top of the new session (e.g. a failed pull). */
+    startNotice?: string,
   ) {
     const store = useStore.getState();
     store.clearCreation();
@@ -741,6 +774,7 @@ export function HomePage() {
         },
       );
       const sessionId = result.sessionId;
+      if (startNotice) useStore.getState().setSessionNotice(sessionId, startNotice);
 
       // Seed sdk session metadata immediately so chat can render resume/fork context
       // before the sidebar poller refreshes /api/sessions.
@@ -882,6 +916,7 @@ export function HomePage() {
     } catch (e: unknown) {
       setPullError(e instanceof Error ? e.message : String(e));
       setPulling(false);
+      setSending(false);
     }
   }
 
@@ -1751,23 +1786,31 @@ export function HomePage() {
                   >
                     Cancel
                   </button>
+                  {/* After a failed pull, "Continue anyway" becomes the primary action. */}
                   <button
                     onClick={handleSkipPull}
                     disabled={pulling}
-                    className="px-2.5 py-1 text-[11px] font-medium rounded-md bg-cc-hover text-cc-muted hover:text-cc-fg transition-colors cursor-pointer"
+                    autoFocus={!!pullError}
+                    className={pullError
+                      ? "px-2.5 py-1 text-[11px] font-medium rounded-md bg-cc-primary/15 text-cc-primary hover:bg-cc-primary/25 transition-colors cursor-pointer"
+                      : "px-2.5 py-1 text-[11px] font-medium rounded-md bg-cc-hover text-cc-muted hover:text-cc-fg transition-colors cursor-pointer"}
                   >
                     Continue anyway
                   </button>
                   <button
                     onClick={handlePullAndContinue}
                     disabled={pulling}
-                    className="px-2.5 py-1 text-[11px] font-medium rounded-md bg-cc-primary/15 text-cc-primary hover:bg-cc-primary/25 transition-colors cursor-pointer flex items-center gap-1.5"
+                    className={`px-2.5 py-1 text-[11px] font-medium rounded-md transition-colors cursor-pointer flex items-center gap-1.5 ${pullError
+                      ? "bg-cc-hover text-cc-muted hover:text-cc-fg"
+                      : "bg-cc-primary/15 text-cc-primary hover:bg-cc-primary/25"}`}
                   >
                     {pulling ? (
                       <>
                         <span className="w-3 h-3 border-2 border-cc-primary/30 border-t-cc-primary rounded-full animate-spin" />
                         Pulling...
                       </>
+                    ) : pullError ? (
+                      "Retry pull"
                     ) : (
                       "Pull and continue"
                     )}

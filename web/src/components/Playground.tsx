@@ -2113,6 +2113,15 @@ export function Playground() {
                 </span>
               </div>
             </Card>
+            <Card label="Session Notice (pull failed at start)">
+              <div role="status" className="px-4 py-2 bg-amber-500/10 border border-amber-500/20 rounded-lg flex items-start gap-2.5">
+                <span className="mt-1 w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" />
+                <p className="flex-1 min-w-0 text-[11px] text-cc-fg font-mono-code whitespace-pre-wrap break-words">
+                  {"`main` is 2 commits behind remote; pull failed, so the session started on the local state.\nNot pulled: local uncommitted changes conflict with incoming commits in:\n    .claude/skills/sage-fibu-cost-analysis/SKILL.md"}
+                </p>
+                <span className="text-[11px] font-medium px-2 py-0.5 rounded-md text-cc-muted">Dismiss</span>
+              </div>
+            </Card>
             <Card label="WS Disconnected">
               <div className="px-4 py-2 bg-cc-warning/10 border border-cc-warning/20 rounded-lg text-center">
                 <span className="text-xs text-cc-warning font-medium">

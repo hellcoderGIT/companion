@@ -687,6 +687,58 @@ describe("ensureWorktree", () => {
   });
 });
 
+// ─── freshestStartPoint / worktrees start from the fetched remote tip ─────────
+
+describe("freshestStartPoint", () => {
+  // Worktree sessions must not need a pull of the (often dirty) main checkout:
+  // after the orchestrator's fetch, a new worktree should start from
+  // origin/<branch> when the local branch is merely behind it.
+  it("returns the remote commit when the local commit is strictly behind it", () => {
+    mockGitCommands({
+      "rev-parse --verify refs/remotes/origin/main": "remote999",
+      "merge-base --is-ancestor local111 remote999": "",
+    });
+    expect(gitUtils.freshestStartPoint("/repo", "local111", "main")).toBe("remote999");
+  });
+
+  it("keeps the local commit when it has diverged (never drops unpushed commits)", () => {
+    mockGitCommands({
+      "rev-parse --verify refs/remotes/origin/main": "remote999",
+      "merge-base --is-ancestor local111 remote999": new Error("exit 1"),
+    });
+    expect(gitUtils.freshestStartPoint("/repo", "local111", "main")).toBe("local111");
+  });
+
+  it("keeps the local commit when there is no remote-tracking branch", () => {
+    mockGitCommands({
+      "rev-parse --verify refs/remotes/origin/feat/x": new Error("unknown ref"),
+    });
+    expect(gitUtils.freshestStartPoint("/repo", "local111", "feat/x")).toBe("local111");
+  });
+
+  it("ensureWorktree bases the new worktree on origin/<branch> when the main checkout is behind", () => {
+    // Main checkout is on "main" at abc123 (stale); origin/main is at fff999.
+    const porcelain = ["worktree /repo", "HEAD abc123", "branch refs/heads/main", ""].join("\n");
+    mockExecSync.mockImplementation((cmd: string) => {
+      if (cmd.includes("worktree list --porcelain")) return porcelain;
+      if (cmd.includes("status --porcelain")) return " M .claude/skills/x/SKILL.md"; // dirty main checkout
+      if (cmd === "git rev-parse HEAD") return "abc123";
+      if (cmd.includes("rev-parse --verify refs/remotes/origin/main")) return "fff999";
+      if (cmd.includes("merge-base --is-ancestor abc123 fff999")) return "";
+      if (/rev-parse --verify refs\/heads\/main-wt-\d{4}/.test(cmd)) throw new Error("not found");
+      if (cmd.includes("worktree add -b")) return "";
+      throw new Error(`Unmocked: ${cmd}`);
+    });
+    mockExistsSync.mockReturnValue(false);
+
+    gitUtils.ensureWorktree("/repo", "main", { forceNew: true });
+    const addCall = mockExecSync.mock.calls.find((c: unknown[]) => (c[0] as string).includes("worktree add -b"));
+    expect(addCall![0] as string).toMatch(/ fff999$/);
+    // The main checkout itself was never pulled / touched.
+    expect(mockExecSync.mock.calls.some((c: unknown[]) => /git (pull|stash|merge )/.test(c[0] as string))).toBe(false);
+  });
+});
+
 // ─── generateUniqueWorktreeBranch ────────────────────────────────────────────
 
 describe("generateUniqueWorktreeBranch", () => {

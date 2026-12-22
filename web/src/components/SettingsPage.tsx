@@ -52,6 +52,7 @@ export function SettingsPage({ embedded = false }: SettingsPageProps) {
   const [updateChannel, setUpdateChannel] = useState<"stable" | "prerelease">("stable");
   const [dockerAutoUpdate, setDockerAutoUpdate] = useState(false);
   const [proactiveKeepaliveEnabled, setProactiveKeepaliveEnabled] = useState(true);
+  const [behindRemoteMode, setBehindRemoteMode] = useState<"ask" | "pull" | "skip">("ask");
   const [wedgeKillEnabled, setWedgeKillEnabled] = useState(true);
   const [silenceProbeEnabled, setSilenceProbeEnabled] = useState(true);
   const [claudeTransport, setClaudeTransport] = useState<"stdio" | "sdk">("sdk");
@@ -164,6 +165,7 @@ export function SettingsPage({ embedded = false }: SettingsPageProps) {
         if (s.updateChannel === "stable" || s.updateChannel === "prerelease") setUpdateChannel(s.updateChannel);
         if (typeof s.dockerAutoUpdate === "boolean") setDockerAutoUpdate(s.dockerAutoUpdate);
         if (typeof s.proactiveKeepaliveEnabled === "boolean") setProactiveKeepaliveEnabled(s.proactiveKeepaliveEnabled);
+        if (s.behindRemoteMode === "ask" || s.behindRemoteMode === "pull" || s.behindRemoteMode === "skip") setBehindRemoteMode(s.behindRemoteMode);
         if (typeof s.wedgeKillEnabled === "boolean") setWedgeKillEnabled(s.wedgeKillEnabled);
         if (typeof s.silenceProbeEnabled === "boolean") setSilenceProbeEnabled(s.silenceProbeEnabled);
         if (s.claudeTransport === "sdk" || s.claudeTransport === "stdio") setClaudeTransport(s.claudeTransport);
@@ -427,6 +429,37 @@ export function SettingsPage({ embedded = false }: SettingsPageProps) {
                 </button>
                 <p className="text-xs text-cc-muted px-1">
                   Last commit shows only uncommitted changes. Default branch shows all changes since diverging from main.
+                </p>
+
+                <div className="flex items-center justify-between px-3 py-2 min-h-[44px] rounded-lg text-sm bg-cc-hover text-cc-fg">
+                  <label htmlFor="behind-remote-mode">Branch behind remote</label>
+                  <select
+                    id="behind-remote-mode"
+                    value={behindRemoteMode}
+                    onChange={async (e) => {
+                      const v = e.target.value;
+                      const next = v === "pull" || v === "skip" ? v : "ask";
+                      const prev = behindRemoteMode;
+                      setBehindRemoteMode(next);
+                      try {
+                        await api.updateSettings({ behindRemoteMode: next });
+                      } catch {
+                        setBehindRemoteMode(prev);
+                      }
+                    }}
+                    className="ml-3 px-2 py-1.5 text-xs bg-cc-bg rounded-lg border border-cc-border text-cc-fg focus:outline-none focus:ring-1 focus:ring-cc-primary"
+                  >
+                    <option value="ask">Ask before starting (default)</option>
+                    <option value="pull">Pull, continue on failure</option>
+                    <option value="skip">Don&apos;t pull</option>
+                  </select>
+                </div>
+                <p className="text-xs text-cc-muted px-1">
+                  What to do when a new session starts on a branch that is behind its remote.
+                  &quot;Pull, continue on failure&quot; never blocks: if the pull fails, the session starts on the
+                  local state and shows a warning. Pulls are fast-forward only and carry uncommitted changes along
+                  when they merge cleanly; files whose local edits would conflict block the pull and are left
+                  untouched. Worktree sessions skip this and start from the up-to-date remote branch.
                 </p>
 
                 <div className="pt-3 border-t border-cc-border">

@@ -138,6 +138,7 @@ vi.mock("./settings-manager.js", () => ({
     aiValidationAutoDeny: patch.aiValidationAutoDeny ?? false,
     publicUrl: patch.publicUrl ?? "",
     updateChannel: patch.updateChannel ?? "stable",
+    behindRemoteMode: patch.behindRemoteMode ?? "ask",
     dockerAutoUpdate: patch.dockerAutoUpdate ?? false,
     updatedAt: Date.now(),
   })),
@@ -1638,6 +1639,7 @@ describe("GET /api/settings", () => {
       claudeCliAvailable: false,
       publicUrl: "",
       updateChannel: "stable",
+      behindRemoteMode: "ask",
       dockerAutoUpdate: false,
       proactiveKeepaliveEnabled: true,
       keepaliveDetachedSessions: false,
@@ -1717,6 +1719,7 @@ describe("GET /api/settings", () => {
       claudeCliAvailable: false,
       publicUrl: "",
       updateChannel: "stable",
+      behindRemoteMode: "ask",
       dockerAutoUpdate: false,
       proactiveKeepaliveEnabled: true,
       keepaliveDetachedSessions: false,
@@ -1867,6 +1870,7 @@ describe("PUT /api/settings", () => {
       claudeCliAvailable: false,
       publicUrl: "",
       updateChannel: "stable",
+      behindRemoteMode: "ask",
       dockerAutoUpdate: false,
       proactiveKeepaliveEnabled: true,
       keepaliveDetachedSessions: false,
@@ -2024,6 +2028,20 @@ describe("PUT /api/settings", () => {
     expect(json).toEqual({ error: "anthropicApiKey must be a string" });
   });
 
+  // behindRemoteMode decides whether session start can be blocked by a pull
+  // prompt; a valid value must reach updateSettings and come back in the response.
+  it("accepts and returns behindRemoteMode", async () => {
+    const res = await app.request("/api/settings", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ behindRemoteMode: "pull" }),
+    });
+    expect(res.status).toBe(200);
+    expect(settingsManager.updateSettings).toHaveBeenCalledWith(
+      expect.objectContaining({ behindRemoteMode: "pull" }),
+    );
+  });
+
   // Rejects invalid updateChannel values that aren't "stable" or "prerelease"
   it("returns 400 for invalid updateChannel value", async () => {
     const res = await app.request("/api/settings", {
@@ -2048,6 +2066,8 @@ describe("PUT /api/settings", () => {
     ["cliBridgeMode", "nonsense", "cliBridgeMode must be 'loopback' or 'jsonHandoff'"],
     // The transport is read at every spawn; only the two known values may land.
     ["claudeTransport", "warp-drive", 'claudeTransport must be "stdio" or "sdk"'],
+    // Session-start pull policy: only the three known modes may land.
+    ["behindRemoteMode", "always", 'behindRemoteMode must be "ask", "pull" or "skip"'],
     ["linearAutoTransition", "yes", "linearAutoTransition must be a boolean"],
     ["linearAutoTransitionStateId", 7, "linearAutoTransitionStateId must be a string"],
     ["linearAutoTransitionStateName", 7, "linearAutoTransitionStateName must be a string"],

@@ -32,6 +32,16 @@ export const DEFAULT_DASHBOARD_MAX_SESSIONS_PER_RUN = 30;
 export type UpdateChannel = "stable" | "prerelease";
 
 /**
+ * What the home page does when the checked-out branch is behind its remote
+ * at session start.
+ * - "ask" (default): show the "N commits behind. Pull before starting?" prompt.
+ * - "pull": pull automatically (fast-forward + autostash); on failure start
+ *   the session anyway on the local state and show a non-blocking warning.
+ * - "skip": never pull, start right away.
+ */
+export type BehindRemoteMode = "ask" | "pull" | "skip";
+
+/**
  * How the companion hands the bridge URL to the spawned Claude Code CLI.
  * - "loopback" (default): pass `--sdk-url ws://127.0.0.1:PORT/...` on argv.
  *   Works on Claude Code v1.2.1+ which rejects the literal "localhost".
@@ -100,6 +110,8 @@ export interface CompanionSettings {
   magicUiModel: string;
   publicUrl: string;
   updateChannel: UpdateChannel;
+  /** See BehindRemoteMode. Optional in fixtures; normalize() applies the "ask" default. */
+  behindRemoteMode?: BehindRemoteMode;
   dockerAutoUpdate: boolean;
   /**
    * When true (default), a CLI process that exits unexpectedly with no browser
@@ -195,6 +207,7 @@ let settings: CompanionSettings = {
   magicUiModel: DEFAULT_MAGIC_UI_MODEL,
   publicUrl: "",
   updateChannel: "stable",
+  behindRemoteMode: "ask",
   dockerAutoUpdate: false,
   proactiveKeepaliveEnabled: true,
   keepaliveDetachedSessions: false,
@@ -255,6 +268,8 @@ function normalize(raw: Partial<CompanionSettings> | null | undefined): Companio
         : DEFAULT_MAGIC_UI_MODEL,
     publicUrl: typeof raw?.publicUrl === "string" ? raw.publicUrl.trim().replace(/\/+$/, "") : "",
     updateChannel: raw?.updateChannel === "prerelease" ? "prerelease" : "stable",
+    behindRemoteMode:
+      raw?.behindRemoteMode === "pull" || raw?.behindRemoteMode === "skip" ? raw.behindRemoteMode : "ask",
     dockerAutoUpdate: typeof raw?.dockerAutoUpdate === "boolean" ? raw.dockerAutoUpdate : false,
     proactiveKeepaliveEnabled: typeof raw?.proactiveKeepaliveEnabled === "boolean" ? raw.proactiveKeepaliveEnabled : true,
     keepaliveDetachedSessions: typeof raw?.keepaliveDetachedSessions === "boolean" ? raw.keepaliveDetachedSessions : false,
@@ -295,7 +310,7 @@ export function getSettings(): CompanionSettings {
 }
 
 export function updateSettings(
-  patch: Partial<Pick<CompanionSettings, "anthropicApiKey" | "anthropicModel" | "claudeCodeOAuthToken" | "openaiApiKey" | "onboardingCompleted" | "linearApiKey" | "linearAutoTransition" | "linearAutoTransitionStateId" | "linearAutoTransitionStateName" | "linearArchiveTransition" | "linearArchiveTransitionStateId" | "linearArchiveTransitionStateName" | "linearOAuthClientId" | "linearOAuthClientSecret" | "linearOAuthWebhookSecret" | "linearOAuthAccessToken" | "linearOAuthRefreshToken" | "aiValidationEnabled" | "aiValidationAutoApprove" | "aiValidationAutoDeny" | "dashboardEnabled" | "dashboardModel" | "dashboardRunHour" | "dashboardMaxSessionsPerRun" | "magicUiEnabled" | "magicUiModel" | "publicUrl" | "updateChannel" | "dockerAutoUpdate" | "proactiveKeepaliveEnabled" | "keepaliveDetachedSessions" | "wedgeKillEnabled" | "silenceProbeEnabled" | "claudeTransport" | "cliBridgeMode" | "claudeBridgeMode" | "claudeBridgeIngressUrl" | "claudeCompatBannerDismissedVersion">>,
+  patch: Partial<Pick<CompanionSettings, "anthropicApiKey" | "anthropicModel" | "claudeCodeOAuthToken" | "openaiApiKey" | "onboardingCompleted" | "linearApiKey" | "linearAutoTransition" | "linearAutoTransitionStateId" | "linearAutoTransitionStateName" | "linearArchiveTransition" | "linearArchiveTransitionStateId" | "linearArchiveTransitionStateName" | "linearOAuthClientId" | "linearOAuthClientSecret" | "linearOAuthWebhookSecret" | "linearOAuthAccessToken" | "linearOAuthRefreshToken" | "aiValidationEnabled" | "aiValidationAutoApprove" | "aiValidationAutoDeny" | "dashboardEnabled" | "dashboardModel" | "dashboardRunHour" | "dashboardMaxSessionsPerRun" | "magicUiEnabled" | "magicUiModel" | "publicUrl" | "updateChannel" | "behindRemoteMode" | "dockerAutoUpdate" | "proactiveKeepaliveEnabled" | "keepaliveDetachedSessions" | "wedgeKillEnabled" | "silenceProbeEnabled" | "claudeTransport" | "cliBridgeMode" | "claudeBridgeMode" | "claudeBridgeIngressUrl" | "claudeCompatBannerDismissedVersion">>,
 ): CompanionSettings {
   ensureLoaded();
   settings = normalize({
@@ -327,6 +342,7 @@ export function updateSettings(
     magicUiModel: patch.magicUiModel ?? settings.magicUiModel,
     publicUrl: patch.publicUrl ?? settings.publicUrl,
     updateChannel: patch.updateChannel ?? settings.updateChannel,
+    behindRemoteMode: patch.behindRemoteMode ?? settings.behindRemoteMode,
     dockerAutoUpdate: patch.dockerAutoUpdate ?? settings.dockerAutoUpdate,
     proactiveKeepaliveEnabled: patch.proactiveKeepaliveEnabled ?? settings.proactiveKeepaliveEnabled,
     keepaliveDetachedSessions: patch.keepaliveDetachedSessions ?? settings.keepaliveDetachedSessions,

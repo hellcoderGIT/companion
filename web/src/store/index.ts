@@ -79,6 +79,7 @@ export const useStore = create<AppState>((...args) => ({
       activeTab: "chat" as const,
       chatTabReentryTickBySession: new Map(),
       diffPanelSelectedFile: new Map(),
+      sessionNotices: new Map(),
       diffBase: getInitialDiffBase(),
       // Terminal
       quickTerminalOpen: false,

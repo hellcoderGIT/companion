@@ -69,6 +69,11 @@ export interface UiSlice {
   activeTab: "chat" | "diff";
   chatTabReentryTickBySession: Map<string, number>;
   diffPanelSelectedFile: Map<string, string>;
+  /**
+   * Non-blocking, dismissible notice shown at the top of a session's chat,
+   * e.g. "pull failed at session start — running on the local state".
+   */
+  sessionNotices: Map<string, string>;
   diffBase: DiffBase;
   density: Density;
 
@@ -91,6 +96,7 @@ export interface UiSlice {
   setActiveTab: (tab: "chat" | "diff") => void;
   markChatTabReentry: (sessionId: string) => void;
   setDiffPanelSelectedFile: (sessionId: string, filePath: string | null) => void;
+  setSessionNotice: (sessionId: string, notice: string | null) => void;
   setDiffBase: (base: DiffBase) => void;
   setDensity: (density: Density) => void;
   toggleDensity: () => void;
@@ -110,6 +116,7 @@ export const createUiSlice: StateCreator<AppState, [], [], UiSlice> = (set) => (
   activeTab: "chat",
   chatTabReentryTickBySession: new Map(),
   diffPanelSelectedFile: new Map(),
+  sessionNotices: new Map(),
   diffBase: getInitialDiffBase(),
   density: getInitialDensity(),
 
@@ -195,6 +202,14 @@ export const createUiSlice: StateCreator<AppState, [], [], UiSlice> = (set) => (
       const nextTick = (chatTabReentryTickBySession.get(sessionId) ?? 0) + 1;
       chatTabReentryTickBySession.set(sessionId, nextTick);
       return { chatTabReentryTickBySession };
+    }),
+
+  setSessionNotice: (sessionId, notice) =>
+    set((s) => {
+      const sessionNotices = new Map(s.sessionNotices);
+      if (notice) sessionNotices.set(sessionId, notice);
+      else sessionNotices.delete(sessionId);
+      return { sessionNotices };
     }),
 
   setDiffPanelSelectedFile: (sessionId, filePath) =>
