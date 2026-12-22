@@ -53,6 +53,7 @@ describe("settings-manager", () => {
       magicUiModel: "claude-haiku-4-5",
       publicUrl: "",
       updateChannel: "stable",
+      behindRemoteMode: "ask",
       dockerAutoUpdate: false,
       proactiveKeepaliveEnabled: true,
       keepaliveDetachedSessions: false,
@@ -123,6 +124,7 @@ describe("settings-manager", () => {
       magicUiModel: "claude-haiku-4-5",
       publicUrl: "",
       updateChannel: "stable",
+      behindRemoteMode: "ask",
       dockerAutoUpdate: false,
       proactiveKeepaliveEnabled: true,
       keepaliveDetachedSessions: false,
@@ -219,6 +221,7 @@ describe("settings-manager", () => {
       magicUiModel: "claude-haiku-4-5",
       publicUrl: "",
       updateChannel: "stable",
+      behindRemoteMode: "ask",
       dockerAutoUpdate: false,
       proactiveKeepaliveEnabled: true,
       keepaliveDetachedSessions: false,
@@ -274,6 +277,25 @@ describe("settings-manager", () => {
     updateSettings({ updateChannel: "prerelease" });
     const updated = updateSettings({ anthropicModel: "claude-haiku-3" });
     expect(updated.updateChannel).toBe("prerelease");
+  });
+
+  // ─── behindRemoteMode ───────────────────────────────────────────────────────
+  // Controls the "branch is behind remote" handling at session start. Default
+  // must stay "ask" so existing installs see no behaviour change.
+  it("defaults behindRemoteMode to ask", () => {
+    expect(getSettings().behindRemoteMode).toBe("ask");
+  });
+
+  it("updates and persists behindRemoteMode", () => {
+    updateSettings({ behindRemoteMode: "pull" });
+    _resetForTest(settingsPath);
+    expect(getSettings().behindRemoteMode).toBe("pull");
+  });
+
+  it("falls back to ask for an invalid persisted behindRemoteMode", () => {
+    writeFileSync(settingsPath, JSON.stringify({ behindRemoteMode: "yolo" }), "utf-8");
+    _resetForTest(settingsPath);
+    expect(getSettings().behindRemoteMode).toBe("ask");
   });
 
   // ─── publicUrl tests ────────────────────────────────────────────────────────

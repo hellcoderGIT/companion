@@ -21,6 +21,8 @@ export function ChatView({ sessionId }: { sessionId: string }) {
     (s) => s.cliReconnecting.get(sessionId) ?? false
   );
   const setCliReconnecting = useStore((s) => s.setCliReconnecting);
+  const sessionNotice = useStore((s) => s.sessionNotices.get(sessionId));
+  const setSessionNotice = useStore((s) => s.setSessionNotice);
 
   const [reconnectError, setReconnectError] = useState<string | null>(null);
   const errorTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -130,6 +132,27 @@ export function ChatView({ sessionId }: { sessionId: string }) {
           <span className="text-xs text-cc-warning font-medium">
             Reconnecting to session...
           </span>
+        </div>
+      )}
+
+      {/* Non-blocking session notice (e.g. pull at session start failed) */}
+      {sessionNotice && (
+        <div
+          role="status"
+          className="px-4 py-2 bg-amber-500/10 border-b border-amber-500/20 flex items-start gap-2.5"
+        >
+          <span className="mt-1 w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" />
+          <p className="flex-1 min-w-0 text-[11px] text-cc-fg font-mono-code whitespace-pre-wrap break-words">
+            {sessionNotice}
+          </p>
+          <button
+            type="button"
+            onClick={() => setSessionNotice(sessionId, null)}
+            aria-label="Dismiss notice"
+            className="text-[11px] font-medium px-2 py-0.5 rounded-md text-cc-muted hover:text-cc-fg hover:bg-cc-hover transition-colors cursor-pointer"
+          >
+            Dismiss
+          </button>
         </div>
       )}
 

@@ -97,6 +97,7 @@ function buildStoreMock(overrides: Record<string, unknown> = {}) {
     setLinkedLinearIssue: vi.fn(),
     setCreationError: vi.fn(),
     clearCreationError: vi.fn(),
+    setSessionNotice: vi.fn(),
     ...overrides,
   };
 }
@@ -1173,6 +1174,111 @@ describe("HomePage", () => {
 
     // Session should NOT be created
     expect(createSessionStreamMock).not.toHaveBeenCalled();
+  });
+
+  // ─── Behind-remote handling (Settings → "Branch behind remote") ─────────────
+  // Agent servers usually have a dirty main checkout, so a pull can fail. These
+  // tests pin down that a failed pull never leaves session start stuck.
+
+  /** Render, type a prompt and hit send on a branch that is `behind` commits behind. */
+  async function sendOnBehindBranch(behind = 1) {
+    mockApi.listBranches.mockResolvedValue([
+      { name: "main", isCurrent: true, isRemote: false, worktreePath: null, ahead: 0, behind },
+    ]);
+    createSessionStreamMock.mockResolvedValue({ sessionId: "behind-session", state: "starting", cwd: "/repo" });
+    render(<HomePage />);
+    await waitFor(() => expect(screen.getByText("repo")).toBeInTheDocument());
+    await waitFor(() => expect(mockApi.listBranches).toHaveBeenCalled());
+    // Let the settings fetch (behindRemoteMode) resolve before sending.
+    await waitFor(() => expect(mockApi.getSettings).toHaveBeenCalled());
+    await act(async () => {});
+    const textarea = screen.getByPlaceholderText("Fix a bug, build a feature, refactor code...");
+    fireEvent.change(textarea, { target: { value: "Start working" } });
+    fireEvent.click(screen.getByTitle("Send message"));
+  }
+
+  it("after a failed pull (ask mode) offers Retry pull and still lets Continue anyway start the session", async () => {
+    mockApi.gitPull.mockResolvedValue({ success: false, output: "Not pulled: local changes conflict" });
+    await sendOnBehindBranch();
+    await screen.findByText(/1 commit behind/i);
+    fireEvent.click(screen.getByText("Pull and continue"));
+    await screen.findByText("Not pulled: local changes conflict");
+    // The pull button now reads "Retry pull"; Continue anyway is the way forward.
+    expect(screen.getByText("Retry pull")).toBeInTheDocument();
+    fireEvent.click(screen.getByText("Continue anyway"));
+    await waitFor(() => expect(createSessionStreamMock).toHaveBeenCalled());
+  });
+
+  it("re-enables sending when the pull request itself throws (ask mode)", async () => {
+    // Previously a thrown error left `sending` stuck, so the prompt could not be resent.
+    mockApi.gitPull.mockRejectedValue(new Error("network down"));
+    await sendOnBehindBranch();
+    await screen.findByText(/1 commit behind/i);
+    fireEvent.click(screen.getByText("Pull and continue"));
+    await screen.findByText("network down");
+    fireEvent.click(screen.getByText("Cancel"));
+    fireEvent.click(screen.getByTitle("Send message"));
+    await screen.findByText(/1 commit behind/i);
+  });
+
+  it("pull mode: a failed pull starts the session anyway with a non-blocking notice", async () => {
+    mockApi.getSettings.mockResolvedValue({ linearApiKeyConfigured: true, behindRemoteMode: "pull" });
+    mockApi.gitPull.mockResolvedValue({
+      success: false,
+      output: "Not pulled: local uncommitted changes conflict with incoming commits in:\n    .claude/skills/x/SKILL.md",
+    });
+    const store = buildStoreMock();
+    mockStoreGetState.mockReturnValue(store);
+    await sendOnBehindBranch(2);
+
+    await waitFor(() => expect(createSessionStreamMock).toHaveBeenCalled());
+    expect(mockApi.gitPull).toHaveBeenCalledWith("/repo");
+    // No blocking prompt was shown.
+    expect(screen.queryByText("Pull and continue")).not.toBeInTheDocument();
+    // The failure is surfaced in the new session instead.
+    expect(store.setSessionNotice).toHaveBeenCalledWith(
+      "behind-session",
+      expect.stringMatching(/2 commits behind.*pull failed[\s\S]*SKILL\.md/),
+    );
+  });
+
+  it("pull mode: a successful pull starts the session without a notice", async () => {
+    mockApi.getSettings.mockResolvedValue({ linearApiKeyConfigured: true, behindRemoteMode: "pull" });
+    mockApi.gitPull.mockResolvedValue({ success: true, output: "Fast-forward", autostashed: true });
+    const store = buildStoreMock();
+    mockStoreGetState.mockReturnValue(store);
+    await sendOnBehindBranch();
+    await waitFor(() => expect(createSessionStreamMock).toHaveBeenCalled());
+    expect(mockApi.gitPull).toHaveBeenCalled();
+    expect(store.setSessionNotice).not.toHaveBeenCalled();
+  });
+
+  it("skip mode: starts immediately without pulling and notes it in the session", async () => {
+    mockApi.getSettings.mockResolvedValue({ linearApiKeyConfigured: true, behindRemoteMode: "skip" });
+    const store = buildStoreMock();
+    mockStoreGetState.mockReturnValue(store);
+    await sendOnBehindBranch();
+    await waitFor(() => expect(createSessionStreamMock).toHaveBeenCalled());
+    expect(mockApi.gitPull).not.toHaveBeenCalled();
+    expect(store.setSessionNotice).toHaveBeenCalledWith("behind-session", expect.stringMatching(/pull skipped/));
+  });
+
+  it("worktree mode never pulls the main checkout (the server bases the worktree on the remote tip)", async () => {
+    mockApi.listBranches.mockResolvedValue([
+      { name: "main", isCurrent: true, isRemote: false, worktreePath: null, ahead: 0, behind: 3 },
+    ]);
+    createSessionStreamMock.mockResolvedValue({ sessionId: "wt-session", state: "starting", cwd: "/wt" });
+    render(<HomePage />);
+    await waitFor(() => expect(screen.getByText("repo")).toBeInTheDocument());
+    await waitFor(() => expect(mockApi.listBranches).toHaveBeenCalled());
+    fireEvent.click(screen.getByText("Worktree"));
+    const textarea = screen.getByPlaceholderText("Fix a bug, build a feature, refactor code...");
+    fireEvent.change(textarea, { target: { value: "Start working" } });
+    fireEvent.click(screen.getByTitle("Send message"));
+    await waitFor(() => expect(createSessionStreamMock).toHaveBeenCalled());
+    expect(screen.queryByText(/3 commits behind/i)).not.toBeInTheDocument();
+    expect(mockApi.gitPull).not.toHaveBeenCalled();
+    expect(createSessionStreamMock.mock.calls[0][0]).toMatchObject({ useWorktree: true });
   });
 
   // ─── File attachments ───────────────────────────────────────────────────────

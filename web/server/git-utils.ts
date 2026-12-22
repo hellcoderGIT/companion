@@ -2,6 +2,7 @@ import { execSync } from "node:child_process";
 import { existsSync, mkdirSync } from "node:fs";
 import { join, basename } from "node:path";
 import { COMPANION_HOME } from "./paths.js";
+import { safeGitPull, type GitPullResult } from "./git-pull.js";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -239,7 +240,7 @@ export function ensureWorktree(
   // A worktree already exists for this branch — create a new uniquely-named
   // branch so multiple sessions can work on the same branch independently.
   if (found) {
-    const commitHash = git("rev-parse HEAD", found.path);
+    const commitHash = freshestStartPoint(repoRoot, git("rev-parse HEAD", found.path), branchName);
     const uniqueBranch = generateUniqueWorktreeBranch(repoRoot, branchName);
     git(`worktree add -b ${uniqueBranch} "${targetPath}" ${commitHash}`, repoRoot);
     return { worktreePath: targetPath, branch: branchName, actualBranch: uniqueBranch, isNew: false };
@@ -254,7 +255,7 @@ export function ensureWorktree(
   if (branchExists) {
     if (options?.forceNew) {
       // Create a uniquely-named branch so multiple sessions can work independently
-      const commitHash = git(`rev-parse refs/heads/${branchName}`, repoRoot);
+      const commitHash = freshestStartPoint(repoRoot, git(`rev-parse refs/heads/${branchName}`, repoRoot), branchName);
       const uniqueBranch = generateUniqueWorktreeBranch(repoRoot, branchName);
       git(`worktree add -b ${uniqueBranch} "${targetPath}" ${commitHash}`, repoRoot);
       return { worktreePath: targetPath, branch: branchName, actualBranch: uniqueBranch, isNew: false };
@@ -289,6 +290,20 @@ export function ensureWorktree(
   }
 
   throw new Error(`Branch "${branchName}" does not exist and createBranch is false`);
+}
+
+/**
+ * Start point for a new worktree on `branchName`: the remote-tracking tip
+ * `origin/<branch>` when the local commit is strictly behind it (a pure
+ * fast-forward), otherwise the local commit. Callers fetch first, so this
+ * lets a worktree start up to date without pulling the (often dirty) main
+ * checkout. Local commits that aren't on the remote are never dropped.
+ */
+export function freshestStartPoint(repoRoot: string, localCommit: string, branchName: string): string {
+  const remoteCommit = gitSafe(`rev-parse --verify refs/remotes/origin/${branchName}`, repoRoot);
+  if (!remoteCommit || remoteCommit === localCommit) return localCommit;
+  const isBehind = gitSafe(`merge-base --is-ancestor ${localCommit} ${remoteCommit}`, repoRoot) !== null;
+  return isBehind ? remoteCommit : localCommit;
 }
 
 /**
@@ -360,12 +375,14 @@ export function gitFetch(cwd: string): { success: boolean; output: string } {
   }
 }
 
-export function gitPull(
-  cwd: string,
-): { success: boolean; output: string } {
+/**
+ * Fast-forward the checked-out branch to its upstream, carrying uncommitted
+ * changes along when they merge cleanly. Never leaves conflict markers and
+ * never creates merge commits. See git-pull.ts.
+ */
+export function gitPull(cwd: string): GitPullResult {
   try {
-    const output = git("pull", cwd);
-    return { success: true, output };
+    return safeGitPull(cwd);
   } catch (e: unknown) {
     return { success: false, output: e instanceof Error ? e.message : String(e) };
   }

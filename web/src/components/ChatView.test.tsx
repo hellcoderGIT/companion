@@ -9,6 +9,7 @@ Element.prototype.scrollIntoView = vi.fn();
 const mockRelaunchSession = vi.fn();
 const mockSetCliReconnecting = vi.fn();
 const mockSetFilesDockAvailable = vi.fn();
+const mockSetSessionNotice = vi.fn();
 
 let mockStoreState: Record<string, unknown> = {};
 
@@ -75,6 +76,7 @@ function setupStore(overrides: {
   cliReconnecting?: boolean;
   hasPendingPerms?: boolean;
   hasAiResolved?: boolean;
+  notice?: string;
 } = {}) {
   const {
     connectionStatus = "connected",
@@ -82,6 +84,7 @@ function setupStore(overrides: {
     cliReconnecting = false,
     hasPendingPerms = false,
     hasAiResolved = false,
+    notice,
   } = overrides;
 
   const connMap = new Map<string, string>();
@@ -114,6 +117,8 @@ function setupStore(overrides: {
     clearAiResolvedPermissions: vi.fn(),
     setCliReconnecting: mockSetCliReconnecting,
     setFilesDockAvailable: mockSetFilesDockAvailable,
+    sessionNotices: new Map(notice ? [["s1", notice]] : []),
+    setSessionNotice: mockSetSessionNotice,
   };
 }
 
@@ -128,6 +133,29 @@ afterEach(() => {
 });
 
 describe("ChatView", () => {
+  // Session notice: non-blocking warning set at session start (e.g. the
+  // home page's pull failed and the session started on the local state).
+  it("shows the session notice and dismisses it", () => {
+    setupStore({ notice: "`main` is 2 commits behind remote; pull failed" });
+    render(<ChatView sessionId="s1" />);
+    expect(screen.getByRole("status").textContent).toContain("pull failed");
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss notice" }));
+    expect(mockSetSessionNotice).toHaveBeenCalledWith("s1", null);
+  });
+
+  it("renders no notice when none is set", () => {
+    render(<ChatView sessionId="s1" />);
+    expect(screen.queryByRole("button", { name: "Dismiss notice" })).toBeNull();
+  });
+
+  it("has no axe violations with a session notice", { timeout: 15000 }, async () => {
+    vi.useRealTimers();
+    setupStore({ notice: "pull failed" });
+    const { axe } = await import("vitest-axe");
+    const { container } = render(<ChatView sessionId="s1" />);
+    expect(await axe(container)).toHaveNoViolations();
+  });
+
   // Renders core children (MessageFeed + Composer)
   it("renders MessageFeed and Composer", () => {
     render(<ChatView sessionId="s1" />);

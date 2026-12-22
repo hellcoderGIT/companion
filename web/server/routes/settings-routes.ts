@@ -1,5 +1,5 @@
 import type { Hono } from "hono";
-import { DASHBOARD_MODEL_OPTIONS, DEFAULT_ANTHROPIC_MODEL, getSettings, updateSettings, type UpdateChannel, type CliBridgeMode } from "../settings-manager.js";
+import { DASHBOARD_MODEL_OPTIONS, DEFAULT_ANTHROPIC_MODEL, getSettings, updateSettings, type UpdateChannel, type CliBridgeMode, type BehindRemoteMode } from "../settings-manager.js";
 import { linearCache } from "../linear-cache.js";
 import { listConnections } from "../linear-connections.js";
 import { hasContainerCodexAuth } from "../codex-container-auth.js";
@@ -36,6 +36,7 @@ export function registerSettingsRoutes(api: Hono): void {
       claudeCliAvailable: isClaudeCliAvailable(),
       publicUrl: settings.publicUrl,
       updateChannel: settings.updateChannel,
+      behindRemoteMode: settings.behindRemoteMode ?? "ask",
       dockerAutoUpdate: settings.dockerAutoUpdate,
       proactiveKeepaliveEnabled: settings.proactiveKeepaliveEnabled,
       keepaliveDetachedSessions: settings.keepaliveDetachedSessions,
@@ -155,6 +156,9 @@ export function registerSettingsRoutes(api: Hono): void {
     if (body.silenceProbeEnabled !== undefined && typeof body.silenceProbeEnabled !== "boolean") {
       return c.json({ error: "silenceProbeEnabled must be a boolean" }, 400);
     }
+    if (body.behindRemoteMode !== undefined && !["ask", "pull", "skip"].includes(body.behindRemoteMode)) {
+      return c.json({ error: 'behindRemoteMode must be "ask", "pull" or "skip"' }, 400);
+    }
     if (body.claudeTransport !== undefined && body.claudeTransport !== "stdio" && body.claudeTransport !== "sdk") {
       return c.json({ error: 'claudeTransport must be "stdio" or "sdk"' }, 400);
     }
@@ -177,6 +181,7 @@ export function registerSettingsRoutes(api: Hono): void {
       || body.magicUiEnabled !== undefined || body.magicUiModel !== undefined
       || body.publicUrl !== undefined
       || body.updateChannel !== undefined
+      || body.behindRemoteMode !== undefined
       || body.dockerAutoUpdate !== undefined
       || body.proactiveKeepaliveEnabled !== undefined
       || body.keepaliveDetachedSessions !== undefined
@@ -297,6 +302,10 @@ export function registerSettingsRoutes(api: Hono): void {
         body.updateChannel === "stable" || body.updateChannel === "prerelease"
           ? (body.updateChannel as UpdateChannel)
           : undefined,
+      behindRemoteMode:
+        body.behindRemoteMode === "ask" || body.behindRemoteMode === "pull" || body.behindRemoteMode === "skip"
+          ? (body.behindRemoteMode as BehindRemoteMode)
+          : undefined,
       dockerAutoUpdate:
         typeof body.dockerAutoUpdate === "boolean"
           ? body.dockerAutoUpdate
@@ -355,6 +364,7 @@ export function registerSettingsRoutes(api: Hono): void {
       claudeCliAvailable: isClaudeCliAvailable(),
       publicUrl: settings.publicUrl,
       updateChannel: settings.updateChannel,
+      behindRemoteMode: settings.behindRemoteMode ?? "ask",
       dockerAutoUpdate: settings.dockerAutoUpdate,
       proactiveKeepaliveEnabled: settings.proactiveKeepaliveEnabled,
       keepaliveDetachedSessions: settings.keepaliveDetachedSessions,

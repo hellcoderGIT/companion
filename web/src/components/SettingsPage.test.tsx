@@ -1719,6 +1719,29 @@ describe("optimistic settings updates", () => {
 
     await waitFor(() => expect(select.value).toBe("loopback"));
   });
+
+  // "Branch behind remote": how session start handles a branch behind its
+  // remote. Loaded from the server, saved on change, reverted if saving fails.
+  it("loads and saves the branch-behind-remote mode", async () => {
+    await renderSettled({ behindRemoteMode: "skip" });
+    const select = screen.getByLabelText("Branch behind remote") as HTMLSelectElement;
+    await waitFor(() => expect(select.value).toBe("skip"));
+
+    mockApi.updateSettings.mockResolvedValueOnce({});
+    fireEvent.change(select, { target: { value: "pull" } });
+    await waitFor(() => expect(mockApi.updateSettings).toHaveBeenCalledWith({ behindRemoteMode: "pull" }));
+    expect(select.value).toBe("pull");
+  });
+
+  it("defaults the branch-behind-remote mode to ask and reverts on save failure", async () => {
+    await renderSettled();
+    const select = screen.getByLabelText("Branch behind remote") as HTMLSelectElement;
+    expect(select.value).toBe("ask");
+
+    mockApi.updateSettings.mockRejectedValueOnce(new Error("nope"));
+    fireEvent.change(select, { target: { value: "pull" } });
+    await waitFor(() => expect(select.value).toBe("ask"));
+  });
 });
 
 /** Store state where the one-click "Update & Restart" button is actually rendered. */
