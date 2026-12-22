@@ -33,6 +33,8 @@ export function registerSettingsRoutes(api: Hono): void {
       dashboardMaxSessionsPerRun: settings.dashboardMaxSessionsPerRun,
       magicUiEnabled: settings.magicUiEnabled,
       magicUiModel: settings.magicUiModel,
+      defaultClaudeModel: settings.defaultClaudeModel ?? "",
+      defaultCodexModel: settings.defaultCodexModel ?? "",
       claudeCliAvailable: isClaudeCliAvailable(),
       publicUrl: settings.publicUrl,
       updateChannel: settings.updateChannel,
@@ -108,6 +110,14 @@ export function registerSettingsRoutes(api: Hono): void {
     if (body.magicUiEnabled !== undefined && typeof body.magicUiEnabled !== "boolean") {
       return c.json({ error: "magicUiEnabled must be a boolean" }, 400);
     }
+    // Default session models: any model ID the CLI accepts (the live list
+    // changes with CLI upgrades, so no allowlist), or "" for automatic.
+    for (const key of ["defaultClaudeModel", "defaultCodexModel"] as const) {
+      const v = body[key];
+      if (v !== undefined && (typeof v !== "string" || v.length > 200 || (v.trim() !== "" && !/^[A-Za-z0-9._:\-\[\]/@]+$/.test(v.trim())))) {
+        return c.json({ error: `${key} must be a model ID or an empty string` }, 400);
+      }
+    }
     if (body.magicUiModel !== undefined && !DASHBOARD_MODEL_OPTIONS.includes(body.magicUiModel)) {
       return c.json({ error: `magicUiModel must be one of: ${DASHBOARD_MODEL_OPTIONS.join(", ")}` }, 400);
     }
@@ -179,6 +189,7 @@ export function registerSettingsRoutes(api: Hono): void {
       || body.dashboardEnabled !== undefined || body.dashboardModel !== undefined
       || body.dashboardRunHour !== undefined || body.dashboardMaxSessionsPerRun !== undefined
       || body.magicUiEnabled !== undefined || body.magicUiModel !== undefined
+      || body.defaultClaudeModel !== undefined || body.defaultCodexModel !== undefined
       || body.publicUrl !== undefined
       || body.updateChannel !== undefined
       || body.behindRemoteMode !== undefined
@@ -294,6 +305,8 @@ export function registerSettingsRoutes(api: Hono): void {
         typeof body.magicUiModel === "string"
           ? body.magicUiModel
           : undefined,
+      defaultClaudeModel: typeof body.defaultClaudeModel === "string" ? body.defaultClaudeModel.trim() : undefined,
+      defaultCodexModel: typeof body.defaultCodexModel === "string" ? body.defaultCodexModel.trim() : undefined,
       publicUrl:
         typeof body.publicUrl === "string"
           ? body.publicUrl.trim().replace(/\/+$/, "")
@@ -361,6 +374,8 @@ export function registerSettingsRoutes(api: Hono): void {
       dashboardMaxSessionsPerRun: settings.dashboardMaxSessionsPerRun,
       magicUiEnabled: settings.magicUiEnabled,
       magicUiModel: settings.magicUiModel,
+      defaultClaudeModel: settings.defaultClaudeModel ?? "",
+      defaultCodexModel: settings.defaultCodexModel ?? "",
       claudeCliAvailable: isClaudeCliAvailable(),
       publicUrl: settings.publicUrl,
       updateChannel: settings.updateChannel,

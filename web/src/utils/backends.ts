@@ -60,13 +60,16 @@ export function toModelOptions(models: BackendModelInfo[]): ModelOption[] {
 // server/claude-models.ts), so new models appear on CLI upgrade without a
 // Companion release. This list is used only when the CLI probe fails.
 export const CLAUDE_MODELS: ModelOption[] = [
+  { value: "claude-opus-5-6", label: "Opus 5.6", icon: "" },
   { value: "claude-opus-5-5", label: "Opus 5.5", icon: "" },
   { value: "claude-opus-5", label: "Opus 5", icon: "" },
   { value: "claude-opus-4-8", label: "Opus 4.8", icon: "" },
+  { value: "claude-fable-5-2", label: "Fable 5.2", icon: "★" },
   { value: "claude-fable-5-1", label: "Fable 5.1", icon: "★" },
   { value: "claude-fable-5", label: "Fable 5", icon: "★" },
   { value: "claude-opus-4-7", label: "Opus 4.7", icon: "" },
   { value: "claude-opus-4-6", label: "Opus 4.6", icon: "" },
+  { value: "claude-sonnet-5-6", label: "Sonnet 5.6", icon: "" },
   { value: "claude-sonnet-5-5", label: "Sonnet 5.5", icon: "" },
   { value: "claude-sonnet-5", label: "Sonnet 5", icon: "" },
   { value: "claude-haiku-5-5", label: "Haiku 5.5", icon: "" },
@@ -138,8 +141,43 @@ export function getAgentModesForBackend(backend: BackendType): ModeOption[] {
   return backend === "codex" ? CODEX_AGENT_MODES : CLAUDE_AGENT_MODES;
 }
 
+/**
+ * User-chosen default models (Settings → "Default model"), loaded from the
+ * server settings at app start and updated when the setting changes. Empty /
+ * absent = automatic: the CLI's recommended model, else the static list's first.
+ */
+const preferredDefaultModels: Partial<Record<BackendType, string>> = {};
+
+export function setPreferredDefaultModel(backend: BackendType, model: string | undefined): void {
+  const v = (model || "").trim();
+  if (v) preferredDefaultModels[backend] = v;
+  else delete preferredDefaultModels[backend];
+}
+
+export function getPreferredDefaultModel(backend: BackendType): string | undefined {
+  return preferredDefaultModels[backend];
+}
+
+/** Apply the defaultClaudeModel / defaultCodexModel server settings. */
+export function applyDefaultModelSettings(s: { defaultClaudeModel?: string; defaultCodexModel?: string }): void {
+  setPreferredDefaultModel("claude", s.defaultClaudeModel);
+  setPreferredDefaultModel("codex", s.defaultCodexModel);
+}
+
 export function getDefaultModel(backend: BackendType): string {
+  const preferred = preferredDefaultModels[backend];
+  if (preferred) return preferred;
   return backend === "codex" ? CODEX_MODELS[0].value : CLAUDE_MODELS[0].value;
+}
+
+/**
+ * Default pick from a live model list: the user's preferred model when the
+ * list offers it, otherwise the list's first entry (the CLI's recommendation).
+ */
+export function pickDefaultFromOptions(backend: BackendType, options: ModelOption[]): string {
+  const preferred = preferredDefaultModels[backend];
+  if (preferred && options.some((m) => m.value === preferred)) return preferred;
+  return options[0].value;
 }
 
 export function getDefaultMode(backend: BackendType): string {

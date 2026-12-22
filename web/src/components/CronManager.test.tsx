@@ -102,7 +102,7 @@ describe("CronManager", () => {
     mockApi.getBackendModels.mockRejectedValue(new Error("404"));
     render(<CronManager embedded />);
     fireEvent.click(await screen.findByText("New Task"));
-    expect(await screen.findByRole("button", { name: /Opus 5\.5/ })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /Opus 5\.6/ })).toBeInTheDocument();
   });
 });
 

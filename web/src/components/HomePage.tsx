@@ -18,7 +18,7 @@ import { generateUniqueSessionName } from "../utils/names.js";
 import { getRecentDirs, addRecentDir } from "../utils/recent-dirs.js";
 import { navigateToSession } from "../utils/routing.js";
 import { isSandboxEnabled } from "../feature-flags.js";
-import { getModelsForBackend, getModesForBackend, getEffortsForModel, getDefaultModel, getDefaultMode, type ModelOption } from "../utils/backends.js";
+import { getModelsForBackend, getModesForBackend, getEffortsForModel, getDefaultModel, getDefaultMode, getPreferredDefaultModel, applyDefaultModelSettings, type ModelOption } from "../utils/backends.js";
 import { fetchBackendModelOptions } from "../utils/use-backend-models.js";
 import type { BackendType } from "../types.js";
 import { EnvManager } from "./EnvManager.js";
@@ -141,6 +141,10 @@ export function HomePage() {
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
   const [dynamicModels, setDynamicModels] = useState<ModelOption[] | null>(null);
+  // Latest live model list (for the settings callback, which may land first or last).
+  const dynamicModelsRef = useRef<ModelOption[] | null>(null);
+  // Once the user picks a model by hand, async default updates must not override it.
+  const modelTouchedRef = useRef(false);
   const [linearConfigured, setLinearConfigured] = useState(false);
   const [selectedLinearIssue, setSelectedLinearIssue] = useState<LinearIssue | null>(null);
   const [selectedLinearConnectionId, setSelectedLinearConnectionId] = useState<string | null>(null);
@@ -251,6 +255,13 @@ export function HomePage() {
     api.getSettings().then((s) => {
       setLinearConfigured(s.linearApiKeyConfigured);
       if (s.behindRemoteMode === "pull" || s.behindRemoteMode === "skip") setBehindRemoteMode(s.behindRemoteMode);
+      // Settings → "Default model": preselect it unless the user already picked one.
+      applyDefaultModelSettings(s);
+      const preferred = getPreferredDefaultModel(backend);
+      const live = dynamicModelsRef.current;
+      if (preferred && !modelTouchedRef.current && (!live || live.some((m) => m.value === preferred))) {
+        setModel(preferred);
+      }
     }).catch(() => {});
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -277,12 +288,18 @@ export function HomePage() {
   // silently when unavailable.
   useEffect(() => {
     setDynamicModels(null);
+    dynamicModelsRef.current = null;
     let cancelled = false;
     fetchBackendModelOptions(backend).then((options) => {
       if (cancelled || !options) return;
       setDynamicModels(options);
-      // If current model isn't in the list, switch to the first (the CLI's default)
-      if (!options.some((m) => m.value === model)) {
+      dynamicModelsRef.current = options;
+      const preferred = getPreferredDefaultModel(backend);
+      if (preferred && !modelTouchedRef.current && options.some((m) => m.value === preferred)) {
+        // The user's default model (Settings) wins when the CLI offers it.
+        setModel(preferred);
+      } else if (!options.some((m) => m.value === model)) {
+        // If current model isn't in the list, switch to the first (the CLI's default)
         setModel(options[0].value);
       }
     });
@@ -1136,7 +1153,7 @@ export function HomePage() {
                   {MODELS.map((m) => (
                     <button
                       key={m.value}
-                      onClick={() => { setModel(m.value); setShowModelDropdown(false); }}
+                      onClick={() => { modelTouchedRef.current = true; setModel(m.value); setShowModelDropdown(false); }}
                       className={`w-full px-3 py-2 text-xs text-left hover:bg-cc-hover transition-colors cursor-pointer flex items-center gap-2 ${
                         m.value === model ? "text-cc-primary font-medium" : "text-cc-fg"
                       }`}

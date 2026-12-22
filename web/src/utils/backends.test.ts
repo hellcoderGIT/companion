@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, afterEach } from "vitest";
 import {
   toModelOptions,
   getModelsForBackend,
@@ -17,6 +17,9 @@ import {
   CLAUDE_AGENT_MODES,
   CODEX_AGENT_MODES,
   CLAUDE_EFFORTS,
+  applyDefaultModelSettings,
+  setPreferredDefaultModel,
+  pickDefaultFromOptions,
 } from "./backends.js";
 
 describe("toModelOptions", () => {
@@ -220,22 +223,23 @@ describe("static model/mode lists", () => {
     expect(CODEX_AGENT_MODES[0].value).toBe("bypassPermissions");
   });
 
-  // Opus 5.5 — the current Opus flagship — must be first so getDefaultModel()
-  // picks it. Claude Code CLI 2.1.280 makes claude-opus-5-5 the `opus` alias
-  // default and latest_per_family.opus, so the picker tracks the CLI. Fable 5
+  // Opus 5.6 — the current Opus flagship — must be first so getDefaultModel()
+  // picks it. Claude Code CLI 2.1.354 lists claude-opus-5-6 first in its
+  // initialize model list (Opus 5.5 before it, since CLI 2.1.280), so the
+  // static fallback tracks the CLI. Fable 5
   // (Mythos-class) is exposed alongside it but is not the default since its
   // safeguards route ~5% of sessions back to Opus; users opt in deliberately.
-  it("lists claude-opus-5-5 as the first Claude model (default)", () => {
-    expect(CLAUDE_MODELS[0].value).toBe("claude-opus-5-5");
+  it("lists claude-opus-5-6 as the first Claude model (default)", () => {
+    expect(CLAUDE_MODELS[0].value).toBe("claude-opus-5-6");
   });
 
-  // Opus 5 remains selectable — 5.5 is a new entry, not a rename. A prefix bug
+  // Opus 5 and 5.5 remain selectable — 5.6 and 5.5 are new entries, not renames. A prefix bug
   // that collapsed "claude-opus-5-5" into "claude-opus-5" would silently route
   // 5.5 sessions to the older model, so assert both slugs and labels are distinct.
-  it("keeps Opus 5 and Opus 5.5 as separate options with distinct labels", () => {
+  it("keeps Opus 5, 5.5 and 5.6 as separate options with distinct labels", () => {
     const opus5 = CLAUDE_MODELS.filter((m) => m.value.startsWith("claude-opus-5"));
-    expect(opus5.map((m) => m.value)).toEqual(["claude-opus-5-5", "claude-opus-5"]);
-    expect(opus5.map((m) => m.label)).toEqual(["Opus 5.5", "Opus 5"]);
+    expect(opus5.map((m) => m.value)).toEqual(["claude-opus-5-6", "claude-opus-5-5", "claude-opus-5"]);
+    expect(opus5.map((m) => m.label)).toEqual(["Opus 5.6", "Opus 5.5", "Opus 5"]);
   });
 
   // Opus 4.8 remains selectable as an older-generation flagship.
@@ -256,17 +260,18 @@ describe("static model/mode lists", () => {
   it("includes claude-fable-5-1 in Claude models without making it the default", () => {
     const slugs = CLAUDE_MODELS.map((m) => m.value);
     expect(slugs).toContain("claude-fable-5-1");
-    expect(getDefaultModel("claude")).toBe("claude-opus-5-5");
+    expect(getDefaultModel("claude")).toBe("claude-opus-5-6");
     expect(getDefaultModel("claude")).not.toBe("claude-fable-5-1");
   });
 
   // The two Fable entries are distinct slugs — a prefix-matching bug that
   // collapsed "claude-fable-5-1" into "claude-fable-5" would silently route
   // 5.1 sessions to the older model.
-  it("keeps Fable 5 and Fable 5.1 as separate options with distinct labels", () => {
+  // Fable 5.2 (CLI 2.1.354) is likewise a new entry above 5.1.
+  it("keeps Fable 5, 5.1 and 5.2 as separate options with distinct labels", () => {
     const fable = CLAUDE_MODELS.filter((m) => m.value.startsWith("claude-fable-5"));
-    expect(fable.map((m) => m.value)).toEqual(["claude-fable-5-1", "claude-fable-5"]);
-    expect(fable.map((m) => m.label)).toEqual(["Fable 5.1", "Fable 5"]);
+    expect(fable.map((m) => m.value)).toEqual(["claude-fable-5-2", "claude-fable-5-1", "claude-fable-5"]);
+    expect(fable.map((m) => m.label)).toEqual(["Fable 5.2", "Fable 5.1", "Fable 5"]);
   });
 
   // Sonnet 5 — the Claude 5-family Sonnet — is selectable alongside the Opus
@@ -282,24 +287,25 @@ describe("static model/mode lists", () => {
   it("includes claude-sonnet-5-5 in Claude models without making it the default", () => {
     const slugs = CLAUDE_MODELS.map((m) => m.value);
     expect(slugs).toContain("claude-sonnet-5-5");
-    expect(getDefaultModel("claude")).toBe("claude-opus-5-5");
+    expect(getDefaultModel("claude")).toBe("claude-opus-5-6");
   });
 
   // Same prefix-collapse guard as the Opus and Fable pairs: a bug that folded
   // "claude-sonnet-5-5" into "claude-sonnet-5" would silently route 5.5
   // sessions to the older model. 5.5 is a new entry, not a rename, and is
   // listed first so the picker offers the current Sonnet at the top.
-  it("keeps Sonnet 5 and Sonnet 5.5 as separate options with distinct labels", () => {
+  // Sonnet 5.6 (CLI 2.1.354) is a new entry above 5.5.
+  it("keeps Sonnet 5, 5.5 and 5.6 as separate options with distinct labels", () => {
     const sonnet = CLAUDE_MODELS.filter((m) => m.value.startsWith("claude-sonnet-5"));
-    expect(sonnet.map((m) => m.value)).toEqual(["claude-sonnet-5-5", "claude-sonnet-5"]);
-    expect(sonnet.map((m) => m.label)).toEqual(["Sonnet 5.5", "Sonnet 5"]);
+    expect(sonnet.map((m) => m.value)).toEqual(["claude-sonnet-5-6", "claude-sonnet-5-5", "claude-sonnet-5"]);
+    expect(sonnet.map((m) => m.label)).toEqual(["Sonnet 5.6", "Sonnet 5.5", "Sonnet 5"]);
   });
 
   // Haiku 5.5 is the new cheap/fast pick (1M context). It sits above Haiku 4.5
   // but must not displace the Opus default at CLAUDE_MODELS[0].
   it("includes claude-haiku-5-5 in Claude models without making it the default", () => {
     expect(CLAUDE_MODELS.map((m) => m.value)).toContain("claude-haiku-5-5");
-    expect(getDefaultModel("claude")).toBe("claude-opus-5-5");
+    expect(getDefaultModel("claude")).toBe("claude-opus-5-6");
   });
 
   // Prefix-collapse guard, same as the Opus/Fable/Sonnet pairs.
@@ -365,5 +371,39 @@ describe("live Claude model helpers", () => {
     expect(getEffortsForModel("claude", CLAUDE_MODELS[0])).toBe(CLAUDE_EFFORTS);
     expect(getEffortsForModel("claude", undefined)).toBe(CLAUDE_EFFORTS);
     expect(getEffortsForModel("codex", { value: "x", label: "x", icon: "", efforts: ["low"] })).toEqual([]);
+  });
+});
+
+// ─── User-chosen default model (Settings → "Default model") ──────────────────
+// The setting feeds getDefaultModel() for HomePage, crons and agents; empty
+// means automatic (CLI recommendation / static list's first).
+describe("preferred default model", () => {
+  afterEach(() => {
+    applyDefaultModelSettings({});
+  });
+
+  it("getDefaultModel returns the preferred model once set, per backend", () => {
+    applyDefaultModelSettings({ defaultClaudeModel: "claude-sonnet-5-6", defaultCodexModel: "gpt-5.5" });
+    expect(getDefaultModel("claude")).toBe("claude-sonnet-5-6");
+    expect(getDefaultModel("codex")).toBe("gpt-5.5");
+  });
+
+  it("an empty value means automatic again", () => {
+    setPreferredDefaultModel("claude", "claude-sonnet-5-6");
+    setPreferredDefaultModel("claude", "");
+    expect(getDefaultModel("claude")).toBe(CLAUDE_MODELS[0].value);
+  });
+
+  it("pickDefaultFromOptions prefers the user's model only if the live list offers it", () => {
+    const live = [
+      { value: "claude-opus-5-6", label: "Opus 5.6", icon: "" },
+      { value: "claude-sonnet-5-6", label: "Sonnet 5.6", icon: "" },
+    ];
+    expect(pickDefaultFromOptions("claude", live)).toBe("claude-opus-5-6");
+    setPreferredDefaultModel("claude", "claude-sonnet-5-6");
+    expect(pickDefaultFromOptions("claude", live)).toBe("claude-sonnet-5-6");
+    // A model the installed CLI no longer offers falls back to its recommendation.
+    setPreferredDefaultModel("claude", "claude-retired-1");
+    expect(pickDefaultFromOptions("claude", live)).toBe("claude-opus-5-6");
   });
 });

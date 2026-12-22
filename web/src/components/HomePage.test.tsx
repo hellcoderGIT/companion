@@ -81,6 +81,7 @@ vi.mock("../utils/routing.js", () => ({
 }));
 
 import { HomePage } from "./HomePage.js";
+import { applyDefaultModelSettings } from "../utils/backends.js";
 
 /** Helper to build a default store mock with overridable fields. */
 function buildStoreMock(overrides: Record<string, unknown> = {}) {
@@ -105,6 +106,8 @@ function buildStoreMock(overrides: Record<string, unknown> = {}) {
 describe("HomePage", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    // The preferred default model is module state; reset it between tests.
+    applyDefaultModelSettings({});
     window.localStorage.clear();
     // A name is required before a session can be created; seed it the way the real
     // app pre-fills it from localStorage so the existing send-flow tests apply.
@@ -391,8 +394,8 @@ describe("HomePage", () => {
     render(<HomePage />);
     await screen.findByPlaceholderText("Fix a bug, build a feature, refactor code...");
 
-    // The default model label for claude backend is "Opus 5.5".
-    const modelButton = screen.getByText("Opus 5.5");
+    // The default model label for claude backend is "Opus 5.6".
+    const modelButton = screen.getByText("Opus 5.6");
     expect(modelButton).toBeInTheDocument();
 
     // Open model dropdown
@@ -752,7 +755,7 @@ describe("HomePage", () => {
     await waitFor(() => {
       expect(createSessionStreamMock).toHaveBeenCalledWith(
         expect.objectContaining({
-          model: "claude-opus-5-5",
+          model: "claude-opus-5-6",
           permissionMode: "bypassPermissions",
           cwd: "/repo",
           backend: "claude",
@@ -1303,8 +1306,8 @@ describe("HomePage", () => {
     render(<HomePage />);
     await screen.findByPlaceholderText("Fix a bug, build a feature, refactor code...");
 
-    // Open model dropdown (default is now Opus 5.5).
-    const modelButton = screen.getByText("Opus 5.5");
+    // Open model dropdown (default is now Opus 5.6).
+    const modelButton = screen.getByText("Opus 5.6");
     fireEvent.click(modelButton);
     expect(screen.getByText("Sonnet 5")).toBeInTheDocument();
 
@@ -1384,19 +1387,43 @@ describe("HomePage", () => {
     // current (static) default isn't in the live list.
     mockApi.getBackendModels.mockResolvedValue([
       { value: "claude-fable-9-9", label: "Fable 9.9", description: "", efforts: ["low", "high"] },
-      { value: "claude-opus-5-5", label: "Opus 5.5", description: "", efforts: ["low", "high"] },
+      { value: "claude-opus-5-6", label: "Opus 5.6", description: "", efforts: ["low", "high"] },
     ]);
 
     render(<HomePage />);
     await screen.findByPlaceholderText("Fix a bug, build a feature, refactor code...");
 
     expect(mockApi.getBackendModels).toHaveBeenCalledWith("claude");
-    // claude-opus-5-5 (static default) is in the live list, so it stays selected.
-    await waitFor(() => expect(screen.getByText("Opus 5.5")).toBeInTheDocument());
-    fireEvent.click(screen.getByText("Opus 5.5"));
+    // claude-opus-5-6 (static default) is in the live list, so it stays selected.
+    await waitFor(() => expect(screen.getByText("Opus 5.6")).toBeInTheDocument());
+    fireEvent.click(screen.getByText("Opus 5.6"));
     expect(screen.getByText("Fable 9.9")).toBeInTheDocument();
     // Static-only entries are gone once the live list loaded.
     expect(screen.queryByText("Opus 4.7")).not.toBeInTheDocument();
+  });
+
+  // Settings → "Default model": a preferred model preselects on the home page
+  // when the live list offers it, and never overrides a model the user picked.
+  it("preselects the default model from settings when the CLI offers it", async () => {
+    mockApi.getSettings.mockResolvedValue({ linearApiKeyConfigured: true, defaultClaudeModel: "claude-sonnet-5-6" });
+    mockApi.getBackendModels.mockResolvedValue([
+      { value: "claude-opus-5-6", label: "Opus 5.6", description: "", efforts: [] },
+      { value: "claude-sonnet-5-6", label: "Sonnet 5.6", description: "", efforts: [] },
+    ]);
+    render(<HomePage />);
+    await waitFor(() => expect(screen.getByText("Sonnet 5.6")).toBeInTheDocument());
+    expect(screen.queryByText("Opus 5.6")).not.toBeInTheDocument();
+  });
+
+  it("ignores a default model from settings that the CLI no longer offers", async () => {
+    mockApi.getSettings.mockResolvedValue({ linearApiKeyConfigured: true, defaultClaudeModel: "claude-retired-1" });
+    mockApi.getBackendModels.mockResolvedValue([
+      { value: "claude-opus-5-6", label: "Opus 5.6", description: "", efforts: [] },
+    ]);
+    render(<HomePage />);
+    await screen.findByPlaceholderText("Fix a bug, build a feature, refactor code...");
+    await waitFor(() => expect(mockApi.getSettings).toHaveBeenCalled());
+    await waitFor(() => expect(screen.getByText("Opus 5.6")).toBeInTheDocument());
   });
 
   it("limits effort options to the selected model and drops an unsupported saved effort", async () => {
@@ -1440,7 +1467,7 @@ describe("HomePage", () => {
     mockApi.getBackendModels.mockRejectedValue(new Error("404"));
     render(<HomePage />);
     await screen.findByPlaceholderText("Fix a bug, build a feature, refactor code...");
-    fireEvent.click(screen.getByText("Opus 5.5"));
+    fireEvent.click(screen.getByText("Opus 5.6"));
     expect(screen.getByText("Opus 4.7")).toBeInTheDocument();
   });
 

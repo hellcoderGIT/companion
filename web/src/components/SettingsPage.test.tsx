@@ -73,6 +73,7 @@ const mockApi = {
   regenerateAuthToken: vi.fn(),
   getAuthQr: vi.fn(),
   verifyAnthropicKey: vi.fn(),
+  getBackendModels: vi.fn(() => Promise.resolve([] as unknown[])),
 };
 
 const mockTelemetry = {
@@ -90,6 +91,7 @@ vi.mock("../api.js", () => ({
     regenerateAuthToken: (...args: unknown[]) => mockApi.regenerateAuthToken(...args),
     getAuthQr: (...args: unknown[]) => mockApi.getAuthQr(...args),
     verifyAnthropicKey: (...args: unknown[]) => mockApi.verifyAnthropicKey(...args),
+    getBackendModels: (...args: unknown[]) => mockApi.getBackendModels(...(args as [])),
     // Codex auth panel is embedded in the Providers section; it probes these
     // on mount, so they must exist or the whole page crashes on render.
     getCodexAccount: () => Promise.resolve({
@@ -1819,5 +1821,76 @@ describe("app updates", () => {
     expect(await screen.findByText("update failed")).toBeInTheDocument();
     // Otherwise the user sees a spurious Docker image prompt on next load.
     expect(localStorage.getItem("companion_docker_prompt_pending")).toBeNull();
+  });
+});
+
+
+// ─── Default model (Settings → General) ───────────────────────────────────────
+// Per-backend model preselected for new sessions, crons and agents. Options
+// come from the live CLI model list; "" = automatic (CLI recommendation).
+describe("default model setting", () => {
+  async function renderWith(settings: Record<string, unknown> = {}) {
+    mockApi.getSettings.mockResolvedValue({
+      anthropicApiKeyConfigured: true,
+      anthropicModel: "claude-sonnet-4-6",
+      updateChannel: "stable",
+      publicUrl: "",
+      ...settings,
+    });
+    mockApi.getBackendModels.mockImplementation(((backend: string) =>
+      Promise.resolve(backend === "claude"
+        ? [
+            { value: "claude-opus-5-6", label: "Opus 5.6", description: "", efforts: [] },
+            { value: "claude-sonnet-5-6", label: "Sonnet 5.6", description: "", efforts: [] },
+          ]
+        : [{ value: "gpt-5.5", label: "GPT-5.5", description: "", efforts: [] }])) as never);
+    render(<SettingsPage />);
+    await screen.findByText("Nightly dashboard updates");
+  }
+
+  it("lists live models with an Automatic option and loads the saved value", async () => {
+    await renderWith({ defaultClaudeModel: "claude-sonnet-5-6" });
+    const select = screen.getByLabelText("Default model (Claude Code)") as HTMLSelectElement;
+    await waitFor(() => expect(select.value).toBe("claude-sonnet-5-6"));
+    const labels = Array.from(select.options).map((o) => o.textContent);
+    expect(labels).toEqual(["Automatic (CLI default)", "Opus 5.6", "Sonnet 5.6"]);
+    expect(screen.getByLabelText("Default model (Codex)")).toBeInTheDocument();
+  });
+
+  it("saves a changed default model per backend", async () => {
+    await renderWith();
+    mockApi.updateSettings.mockResolvedValue({});
+    const claude = screen.getByLabelText("Default model (Claude Code)") as HTMLSelectElement;
+    await waitFor(() => expect(claude.options.length).toBe(3));
+    fireEvent.change(claude, { target: { value: "claude-opus-5-6" } });
+    await waitFor(() => expect(mockApi.updateSettings).toHaveBeenCalledWith({ defaultClaudeModel: "claude-opus-5-6" }));
+
+    const codex = screen.getByLabelText("Default model (Codex)") as HTMLSelectElement;
+    await waitFor(() => expect(codex.options.length).toBe(2));
+    fireEvent.change(codex, { target: { value: "gpt-5.5" } });
+    await waitFor(() => expect(mockApi.updateSettings).toHaveBeenCalledWith({ defaultCodexModel: "gpt-5.5" }));
+  });
+
+  it("keeps a saved model the CLI no longer lists selectable", async () => {
+    await renderWith({ defaultClaudeModel: "claude-retired-1" });
+    const select = screen.getByLabelText("Default model (Claude Code)") as HTMLSelectElement;
+    await waitFor(() => expect(select.value).toBe("claude-retired-1"));
+  });
+
+  it("reverts when saving fails", async () => {
+    await renderWith({ defaultClaudeModel: "" });
+    const select = screen.getByLabelText("Default model (Claude Code)") as HTMLSelectElement;
+    await waitFor(() => expect(select.options.length).toBe(3));
+    mockApi.updateSettings.mockRejectedValueOnce(new Error("nope"));
+    fireEvent.change(select, { target: { value: "claude-opus-5-6" } });
+    await waitFor(() => expect(select.value).toBe(""));
+  });
+
+  it("has no axe violations in the General section (where the pickers live)", async () => {
+    const { axe } = await import("vitest-axe");
+    await renderWith();
+    await waitFor(() => expect((screen.getByLabelText("Default model (Claude Code)") as HTMLSelectElement).options.length).toBe(3));
+    const results = await axe(document.getElementById("general")!);
+    expect(results).toHaveNoViolations();
   });
 });
