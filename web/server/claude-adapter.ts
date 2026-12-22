@@ -89,6 +89,11 @@ const STDOUT_CLOSE_RESULT_GRACE_MS = Number(process.env.COMPANION_STDOUT_CLOSE_R
  * to be left behind by the old flat kill, so `handleAutoRelaunch`'s PID-liveness
  * guard could still see it alive. Escalating guarantees the pid is gone.
  */
+/** How long a freshly attached stdio process may sit with no outbound traffic
+ *  before we send `initialize` + `remote_control` ourselves. Long enough for
+ *  session creation to send its own `initialize` (injectSystemPrompt) first. */
+const REMOTE_CONTROL_FALLBACK_MS = Number(process.env.COMPANION_REMOTE_CONTROL_FALLBACK_MS) || 5000;
+
 const SIGKILL_ESCALATION_MS = Number(process.env.COMPANION_SIGKILL_ESCALATION_MS) || 2000;
 
 /**
@@ -230,6 +235,13 @@ export class ClaudeAdapter implements IBackendAdapter {
   private stdioBuffer = "";
   /** Whether the one-time `initialize` control_request handshake has been sent. */
   private stdioInitialized = false;
+  /** Whether the one-time `remote_control` enable request has been sent. */
+  private remoteControlRequested = false;
+  /** Fallback timer that enables Remote Control on an idle, freshly attached
+   *  process (no outbound traffic yet to piggyback on). */
+  private remoteControlTimer: ReturnType<typeof setTimeout> | null = null;
+  /** claude.ai URL of this session's Remote Control bridge, once enabled. */
+  remoteControlSessionUrl: string | null = null;
   /** The spawned child process (stdio transport), so we can detect/kill a
    *  process that lingers after its stdout transport has died. */
   private stdioProc: Subprocess | null = null;
@@ -418,6 +430,12 @@ export class ClaudeAdapter implements IBackendAdapter {
         this.ensureStdioInitialized(ndjson);
         this.sendRaw(ndjson);
       }
+      this.maybeEnableRemoteControl();
+    } else {
+      // Nothing to piggyback on yet. Give session creation a moment to send its
+      // own `initialize` (e.g. injectSystemPrompt for Linear/agent sessions) so
+      // we don't pre-empt it with the baseline one, then enable it ourselves.
+      this.scheduleRemoteControlFallback();
     }
 
     // Mark the transport gone on process exit and notify the bridge. The
@@ -443,6 +461,7 @@ export class ClaudeAdapter implements IBackendAdapter {
    * an endless "generating" spinner with no banner.
    */
   private notifyStdioDisconnect(): void {
+    this.clearRemoteControlTimer();
     this.stdioConnected = false;
     this.stdioWriter = null;
     this.stopSilenceProbe();
@@ -972,6 +991,59 @@ export class ClaudeAdapter implements IBackendAdapter {
       request_id: randomUUID(),
       request: { subtype: "initialize" },
     }));
+  }
+
+  /**
+   * Enable Claude Code Remote Control (the CLI's `remote_control` SDK control
+   * request — the stdio equivalent of the `remoteControlAtStartup` setting /
+   * `--remote-control` flag) so the session can be picked up from claude.ai or
+   * the Claude mobile app. Sent once per process, strictly *after* the
+   * `initialize` handshake (the CLI rejects control requests before it).
+   * Gated by the Companion `claudeRemoteControlEnabled` setting (default on).
+   * Claude Code only — Codex has no equivalent.
+   */
+  private maybeEnableRemoteControl(): void {
+    if (this.remoteControlRequested) return;
+    if (this.transportKind !== "stdio" || !this.stdioInitialized) return;
+    this.clearRemoteControlTimer();
+    if (getSettings().claudeRemoteControlEnabled === false) return;
+    this.remoteControlRequested = true;
+    this.sendControlRequest(
+      { subtype: "remote_control", enabled: true },
+      {
+        subtype: "remote_control",
+        resolve: (response) => {
+          const url = (response as { session_url?: unknown })?.session_url;
+          if (typeof url === "string" && url) {
+            this.remoteControlSessionUrl = url;
+            log.info("claude-adapter", "Remote Control enabled", {
+              sessionId: this.sessionId,
+              sessionUrl: url,
+            });
+          }
+        },
+      },
+    );
+  }
+
+  private scheduleRemoteControlFallback(): void {
+    if (this.remoteControlRequested || this.remoteControlTimer) return;
+    if (getSettings().claudeRemoteControlEnabled === false) return;
+    this.remoteControlTimer = setTimeout(() => {
+      this.remoteControlTimer = null;
+      if (this.remoteControlRequested || !this.isConnected()) return;
+      // Sends the baseline `initialize` first if nothing has gone out yet.
+      this.ensureStdioInitialized("");
+      this.maybeEnableRemoteControl();
+    }, REMOTE_CONTROL_FALLBACK_MS);
+    (this.remoteControlTimer as { unref?: () => void }).unref?.();
+  }
+
+  private clearRemoteControlTimer(): void {
+    if (this.remoteControlTimer) {
+      clearTimeout(this.remoteControlTimer);
+      this.remoteControlTimer = null;
+    }
   }
 
   /** True when this adapter owns the child process via stdio (vs legacy WS). */
@@ -1889,7 +1961,9 @@ export class ClaudeAdapter implements IBackendAdapter {
     // In stdio mode, send the one-time initialize handshake before the first
     // real message (enables the can_use_tool permission flow).
     if (this.transportKind === "stdio") this.ensureStdioInitialized(ndjson);
-    return this.sendRaw(ndjson);
+    const sent = this.sendRaw(ndjson);
+    if (this.transportKind === "stdio") this.maybeEnableRemoteControl();
+    return sent;
   }
 
   /**

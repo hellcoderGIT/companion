@@ -544,6 +544,8 @@ export interface AppSettings {
   wedgeKillEnabled: boolean;
   /** When false, a CLI that goes silent with stdout still open is left alone. */
   silenceProbeEnabled: boolean;
+  /** When true (default), Claude sessions start with Remote Control enabled. */
+  claudeRemoteControlEnabled?: boolean;
   claudeTransport?: "stdio" | "sdk";
   cliBridgeMode: "loopback" | "jsonHandoff";
 }
@@ -1174,6 +1176,7 @@ export const api = {
     proactiveKeepaliveEnabled?: boolean;
     wedgeKillEnabled?: boolean;
     silenceProbeEnabled?: boolean;
+    claudeRemoteControlEnabled?: boolean;
     claudeTransport?: "stdio" | "sdk";
     cliBridgeMode?: "loopback" | "jsonHandoff";
   }) => put<AppSettings>("/settings", data),

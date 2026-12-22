@@ -58,6 +58,7 @@ describe("settings-manager", () => {
       keepaliveDetachedSessions: false,
       wedgeKillEnabled: true,
       silenceProbeEnabled: true,
+      claudeRemoteControlEnabled: true,
   claudeTransport: "stdio",
       cliBridgeMode: "loopback",
       claudeBridgeMode: "none",
@@ -128,6 +129,7 @@ describe("settings-manager", () => {
       keepaliveDetachedSessions: false,
       wedgeKillEnabled: true,
       silenceProbeEnabled: true,
+      claudeRemoteControlEnabled: true,
   claudeTransport: "stdio",
       cliBridgeMode: "loopback",
       claudeBridgeMode: "none",
@@ -224,6 +226,7 @@ describe("settings-manager", () => {
       keepaliveDetachedSessions: false,
       wedgeKillEnabled: true,
       silenceProbeEnabled: true,
+      claudeRemoteControlEnabled: true,
   claudeTransport: "stdio",
       cliBridgeMode: "loopback",
       claudeBridgeMode: "none",
@@ -336,5 +339,22 @@ describe("settings-manager", () => {
     writeFileSync(settingsPath, JSON.stringify({ claudeTransport: "warp-drive" }));
     _resetForTest(settingsPath);
     expect(getSettings().claudeTransport).toBe("stdio");
+  });
+
+  // Remote Control is on by default for Claude sessions; a persisted `false`
+  // must survive reloads and unrelated updates, and a non-boolean on disk
+  // falls back to the default.
+  it("defaults claudeRemoteControlEnabled to true and persists false", () => {
+    expect(getSettings().claudeRemoteControlEnabled).toBe(true);
+    expect(updateSettings({ claudeRemoteControlEnabled: false }).claudeRemoteControlEnabled).toBe(false);
+    expect(updateSettings({ anthropicModel: "claude-haiku-3" }).claudeRemoteControlEnabled).toBe(false);
+    _resetForTest(settingsPath);
+    expect(getSettings().claudeRemoteControlEnabled).toBe(false);
+  });
+
+  it("normalizes a non-boolean claudeRemoteControlEnabled from disk to true", () => {
+    writeFileSync(settingsPath, JSON.stringify({ claudeRemoteControlEnabled: "yes" }));
+    _resetForTest(settingsPath);
+    expect(getSettings().claudeRemoteControlEnabled).toBe(true);
   });
 });

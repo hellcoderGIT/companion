@@ -621,6 +621,32 @@ describe("SettingsPage", () => {
     await waitFor(() => expect(toggle).toHaveAttribute("aria-checked", "true"));
   });
 
+  // Remote Control defaults to on; flipping the switch persists the new value
+  // and a failed save rolls the optimistic flip back.
+  it("toggles Remote Control for Claude sessions and persists it", async () => {
+    render(<SettingsPage />);
+    await screen.findByText("Anthropic key configured");
+
+    const toggle = screen.getByRole("switch", { name: /Enable Remote Control for Claude sessions/i });
+    expect(toggle).toHaveAttribute("aria-checked", "true");
+
+    fireEvent.click(toggle);
+    await waitFor(() => {
+      expect(mockApi.updateSettings).toHaveBeenCalledWith({ claudeRemoteControlEnabled: false });
+    });
+  });
+
+  it("rolls the Remote Control switch back when the save fails", async () => {
+    render(<SettingsPage />);
+    await screen.findByText("Anthropic key configured");
+
+    const toggle = screen.getByRole("switch", { name: /Enable Remote Control for Claude sessions/i });
+    mockApi.updateSettings.mockRejectedValueOnce(new Error("network down"));
+
+    fireEvent.click(toggle);
+    await waitFor(() => expect(toggle).toHaveAttribute("aria-checked", "true"));
+  });
+
   it("toggles telemetry preference from settings", async () => {
     render(<SettingsPage />);
     await screen.findByText("Anthropic key configured");

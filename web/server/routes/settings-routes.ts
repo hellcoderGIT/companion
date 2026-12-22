@@ -41,6 +41,7 @@ export function registerSettingsRoutes(api: Hono): void {
       keepaliveDetachedSessions: settings.keepaliveDetachedSessions,
       wedgeKillEnabled: settings.wedgeKillEnabled,
       silenceProbeEnabled: settings.silenceProbeEnabled,
+      claudeRemoteControlEnabled: settings.claudeRemoteControlEnabled !== false,
       claudeTransport: settings.claudeTransport ?? "stdio",
       cliBridgeMode: settings.cliBridgeMode,
     });
@@ -155,6 +156,9 @@ export function registerSettingsRoutes(api: Hono): void {
     if (body.silenceProbeEnabled !== undefined && typeof body.silenceProbeEnabled !== "boolean") {
       return c.json({ error: "silenceProbeEnabled must be a boolean" }, 400);
     }
+    if (body.claudeRemoteControlEnabled !== undefined && typeof body.claudeRemoteControlEnabled !== "boolean") {
+      return c.json({ error: "claudeRemoteControlEnabled must be a boolean" }, 400);
+    }
     if (body.claudeTransport !== undefined && body.claudeTransport !== "stdio" && body.claudeTransport !== "sdk") {
       return c.json({ error: 'claudeTransport must be "stdio" or "sdk"' }, 400);
     }
@@ -182,6 +186,7 @@ export function registerSettingsRoutes(api: Hono): void {
       || body.keepaliveDetachedSessions !== undefined
       || body.wedgeKillEnabled !== undefined
       || body.silenceProbeEnabled !== undefined
+      || body.claudeRemoteControlEnabled !== undefined
       || body.claudeTransport !== undefined
       || body.cliBridgeMode !== undefined;
     if (!hasAnyField) {
@@ -317,6 +322,10 @@ export function registerSettingsRoutes(api: Hono): void {
         typeof body.silenceProbeEnabled === "boolean"
           ? body.silenceProbeEnabled
           : undefined,
+      claudeRemoteControlEnabled:
+        typeof body.claudeRemoteControlEnabled === "boolean"
+          ? body.claudeRemoteControlEnabled
+          : undefined,
       claudeTransport:
         body.claudeTransport === "stdio" || body.claudeTransport === "sdk"
           ? (body.claudeTransport as "stdio" | "sdk")
@@ -360,6 +369,7 @@ export function registerSettingsRoutes(api: Hono): void {
       keepaliveDetachedSessions: settings.keepaliveDetachedSessions,
       wedgeKillEnabled: settings.wedgeKillEnabled,
       silenceProbeEnabled: settings.silenceProbeEnabled,
+      claudeRemoteControlEnabled: settings.claudeRemoteControlEnabled !== false,
       claudeTransport: settings.claudeTransport ?? "stdio",
       cliBridgeMode: settings.cliBridgeMode,
     });

@@ -54,6 +54,7 @@ export function SettingsPage({ embedded = false }: SettingsPageProps) {
   const [proactiveKeepaliveEnabled, setProactiveKeepaliveEnabled] = useState(true);
   const [wedgeKillEnabled, setWedgeKillEnabled] = useState(true);
   const [silenceProbeEnabled, setSilenceProbeEnabled] = useState(true);
+  const [claudeRemoteControlEnabled, setClaudeRemoteControlEnabled] = useState(true);
   const [claudeTransport, setClaudeTransport] = useState<"stdio" | "sdk">("stdio");
   const [cliBridgeMode, setCliBridgeMode] = useState<"loopback" | "jsonHandoff">("loopback");
   const [checkingUpdates, setCheckingUpdates] = useState(false);
@@ -166,6 +167,7 @@ export function SettingsPage({ embedded = false }: SettingsPageProps) {
         if (typeof s.proactiveKeepaliveEnabled === "boolean") setProactiveKeepaliveEnabled(s.proactiveKeepaliveEnabled);
         if (typeof s.wedgeKillEnabled === "boolean") setWedgeKillEnabled(s.wedgeKillEnabled);
         if (typeof s.silenceProbeEnabled === "boolean") setSilenceProbeEnabled(s.silenceProbeEnabled);
+        if (typeof s.claudeRemoteControlEnabled === "boolean") setClaudeRemoteControlEnabled(s.claudeRemoteControlEnabled);
         if (s.claudeTransport === "sdk" || s.claudeTransport === "stdio") setClaudeTransport(s.claudeTransport);
         if (s.cliBridgeMode === "loopback" || s.cliBridgeMode === "jsonHandoff") setCliBridgeMode(s.cliBridgeMode);
         if (typeof s.publicUrl === "string") {
@@ -543,6 +545,34 @@ export function SettingsPage({ embedded = false }: SettingsPageProps) {
                     session is relaunched and the in-flight turn replayed. Without this such a session hangs
                     indefinitely showing &ldquo;Still working&hellip;&rdquo; with no error, because nothing ever closes
                     the stream for companion to notice.
+                  </p>
+                </div>
+
+                <div className="pt-3 border-t border-cc-border">
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={claudeRemoteControlEnabled}
+                    aria-label="Enable Remote Control for Claude sessions"
+                    onClick={async () => {
+                      const next = !claudeRemoteControlEnabled;
+                      const prev = claudeRemoteControlEnabled;
+                      setClaudeRemoteControlEnabled(next);
+                      try {
+                        await api.updateSettings({ claudeRemoteControlEnabled: next });
+                      } catch {
+                        setClaudeRemoteControlEnabled(prev);
+                      }
+                    }}
+                    className="w-full flex items-center justify-between px-3 py-3 min-h-[44px] rounded-lg text-sm bg-cc-hover text-cc-fg hover:bg-cc-active transition-colors cursor-pointer"
+                  >
+                    <span>Enable Remote Control for Claude sessions</span>
+                    <span className="text-xs text-cc-muted">{claudeRemoteControlEnabled ? "On" : "Off"}</span>
+                  </button>
+                  <p className="mt-1 text-xs text-cc-muted px-1">
+                    When on (default), every new Claude Code session turns on Claude&rsquo;s Remote Control so you can
+                    continue it from claude.ai/code or the Claude mobile app. Applies to sessions started or
+                    relaunched after the change. Claude Code only &mdash; Codex sessions are unaffected.
                   </p>
                 </div>
 

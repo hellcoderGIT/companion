@@ -140,6 +140,13 @@ export interface CompanionSettings {
    */
   silenceProbeEnabled: boolean;
   /**
+   * Enable Claude Code Remote Control on every Claude session, so it can be
+   * continued from claude.ai/code or the Claude mobile app. Companion's
+   * equivalent of the CLI's `remoteControlAtStartup` setting (which only
+   * applies to interactive sessions). Default on. Claude Code only.
+   */
+  claudeRemoteControlEnabled?: boolean;
+  /**
    * Which transport drives Claude Code sessions.
    *
    * "stdio" (default): companion spawns `claude --print --input-format
@@ -200,6 +207,7 @@ let settings: CompanionSettings = {
   keepaliveDetachedSessions: false,
   wedgeKillEnabled: true,
   silenceProbeEnabled: true,
+  claudeRemoteControlEnabled: true,
   claudeTransport: "stdio",
   cliBridgeMode: "loopback",
   claudeBridgeMode: "none",
@@ -260,6 +268,8 @@ function normalize(raw: Partial<CompanionSettings> | null | undefined): Companio
     keepaliveDetachedSessions: typeof raw?.keepaliveDetachedSessions === "boolean" ? raw.keepaliveDetachedSessions : false,
     wedgeKillEnabled: typeof raw?.wedgeKillEnabled === "boolean" ? raw.wedgeKillEnabled : true,
     silenceProbeEnabled: typeof raw?.silenceProbeEnabled === "boolean" ? raw.silenceProbeEnabled : true,
+    claudeRemoteControlEnabled:
+      typeof raw?.claudeRemoteControlEnabled === "boolean" ? raw.claudeRemoteControlEnabled : true,
     claudeTransport: raw?.claudeTransport === "sdk" ? "sdk" : "stdio",
     cliBridgeMode: raw?.cliBridgeMode === "jsonHandoff" ? "jsonHandoff" : "loopback",
     claudeBridgeMode: raw?.claudeBridgeMode === "patched" ? "patched" : "none",
@@ -294,7 +304,7 @@ export function getSettings(): CompanionSettings {
 }
 
 export function updateSettings(
-  patch: Partial<Pick<CompanionSettings, "anthropicApiKey" | "anthropicModel" | "claudeCodeOAuthToken" | "openaiApiKey" | "onboardingCompleted" | "linearApiKey" | "linearAutoTransition" | "linearAutoTransitionStateId" | "linearAutoTransitionStateName" | "linearArchiveTransition" | "linearArchiveTransitionStateId" | "linearArchiveTransitionStateName" | "linearOAuthClientId" | "linearOAuthClientSecret" | "linearOAuthWebhookSecret" | "linearOAuthAccessToken" | "linearOAuthRefreshToken" | "aiValidationEnabled" | "aiValidationAutoApprove" | "aiValidationAutoDeny" | "dashboardEnabled" | "dashboardModel" | "dashboardRunHour" | "dashboardMaxSessionsPerRun" | "magicUiEnabled" | "magicUiModel" | "publicUrl" | "updateChannel" | "dockerAutoUpdate" | "proactiveKeepaliveEnabled" | "keepaliveDetachedSessions" | "wedgeKillEnabled" | "silenceProbeEnabled" | "claudeTransport" | "cliBridgeMode" | "claudeBridgeMode" | "claudeBridgeIngressUrl" | "claudeCompatBannerDismissedVersion">>,
+  patch: Partial<Pick<CompanionSettings, "anthropicApiKey" | "anthropicModel" | "claudeCodeOAuthToken" | "openaiApiKey" | "onboardingCompleted" | "linearApiKey" | "linearAutoTransition" | "linearAutoTransitionStateId" | "linearAutoTransitionStateName" | "linearArchiveTransition" | "linearArchiveTransitionStateId" | "linearArchiveTransitionStateName" | "linearOAuthClientId" | "linearOAuthClientSecret" | "linearOAuthWebhookSecret" | "linearOAuthAccessToken" | "linearOAuthRefreshToken" | "aiValidationEnabled" | "aiValidationAutoApprove" | "aiValidationAutoDeny" | "dashboardEnabled" | "dashboardModel" | "dashboardRunHour" | "dashboardMaxSessionsPerRun" | "magicUiEnabled" | "magicUiModel" | "publicUrl" | "updateChannel" | "dockerAutoUpdate" | "proactiveKeepaliveEnabled" | "keepaliveDetachedSessions" | "wedgeKillEnabled" | "silenceProbeEnabled" | "claudeRemoteControlEnabled" | "claudeTransport" | "cliBridgeMode" | "claudeBridgeMode" | "claudeBridgeIngressUrl" | "claudeCompatBannerDismissedVersion">>,
 ): CompanionSettings {
   ensureLoaded();
   settings = normalize({
@@ -331,6 +341,7 @@ export function updateSettings(
     keepaliveDetachedSessions: patch.keepaliveDetachedSessions ?? settings.keepaliveDetachedSessions,
     wedgeKillEnabled: patch.wedgeKillEnabled ?? settings.wedgeKillEnabled,
     silenceProbeEnabled: patch.silenceProbeEnabled ?? settings.silenceProbeEnabled,
+    claudeRemoteControlEnabled: patch.claudeRemoteControlEnabled ?? settings.claudeRemoteControlEnabled,
     claudeTransport: patch.claudeTransport ?? settings.claudeTransport,
     cliBridgeMode: patch.cliBridgeMode ?? settings.cliBridgeMode,
     claudeBridgeMode: patch.claudeBridgeMode ?? settings.claudeBridgeMode,

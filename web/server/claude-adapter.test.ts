@@ -48,6 +48,7 @@ const mockSettings = vi.hoisted(() => ({
   anthropicApiKey: "",
   wedgeKillEnabled: true,
   silenceProbeEnabled: true,
+  claudeRemoteControlEnabled: true,
 }));
 vi.mock("./settings-manager.js", () => ({
   getSettings: () => mockSettings,
@@ -2504,5 +2505,120 @@ describe("rate_limit_event surfacing", () => {
     }).not.toThrow();
     await new Promise((r) => setTimeout(r, 20));
     expect(a.isConnected()).toBe(true);
+  });
+});
+
+/**
+ * Remote Control — every stdio Claude session is opted into Claude Code's
+ * Remote Control (the `remote_control` SDK control request, the headless
+ * equivalent of the CLI's `remoteControlAtStartup` setting) so it can be
+ * continued from claude.ai/code or the Claude app. Gated by the Companion
+ * `claudeRemoteControlEnabled` setting, default on.
+ *
+ * Ordering matters: the CLI only accepts control requests after `initialize`,
+ * and agent/Linear sessions send their *own* initialize (with an appended
+ * system prompt), so we must never pre-empt it with the baseline one.
+ */
+describe("stdio Remote Control auto-enable", () => {
+  const decodeWrites = (proc: { stdin: unknown }, writes: Uint8Array[]) =>
+    writes.map((w) => JSON.parse(new TextDecoder().decode(w).trim()));
+
+  function setup() {
+    const mock = createMockProc();
+    // createMockProc keeps its writes private; capture them via a spy instead.
+    const writes: Uint8Array[] = [];
+    const origWrite = mock.proc.stdin.write;
+    mock.proc.stdin.write = (data: Uint8Array) => (writes.push(data), origWrite(data));
+    const adapter = new ClaudeAdapter("rc-session");
+    // Stdin is wrapped in a WritableStream, so writes land asynchronously —
+    // drain the microtask queue before decoding.
+    const frames = async () => {
+      for (let i = 0; i < 10; i++) await Promise.resolve();
+      return decodeWrites(mock.proc, writes);
+    };
+    return { ...mock, adapter, frames };
+  }
+
+  afterEach(() => {
+    mockSettings.claudeRemoteControlEnabled = true;
+    vi.useRealTimers();
+  });
+
+  it("sends remote_control right after the initialize handshake on first outbound message", async () => {
+    const { proc, adapter, frames } = setup();
+    adapter.attachStdio(proc);
+    adapter.send({ type: "user_message", content: "hi" });
+
+    const subtypes = (await frames()).map((f) => f.request?.subtype ?? f.type);
+    // initialize → the user message → remote_control (never before initialize)
+    expect(subtypes[0]).toBe("initialize");
+    expect(subtypes).toContain("user");
+    const rc = (await frames()).filter((f) => f.request?.subtype === "remote_control");
+    expect(rc).toHaveLength(1);
+    expect(rc[0].request.enabled).toBe(true);
+    expect(subtypes.indexOf("remote_control")).toBeGreaterThan(subtypes.indexOf("initialize"));
+  });
+
+  it("sends remote_control only once per process", async () => {
+    const { proc, adapter, frames } = setup();
+    adapter.attachStdio(proc);
+    adapter.send({ type: "user_message", content: "one" });
+    adapter.send({ type: "user_message", content: "two" });
+    expect((await frames()).filter((f) => f.request?.subtype === "remote_control")).toHaveLength(1);
+  });
+
+  it("does not pre-empt a caller-supplied initialize (agent/Linear system prompt)", async () => {
+    const { proc, adapter, frames } = setup();
+    adapter.attachStdio(proc);
+    adapter.sendRawNDJSON(JSON.stringify({
+      type: "control_request",
+      request_id: "x",
+      request: { subtype: "initialize", appendSystemPrompt: "ctx" },
+    }));
+    const f = (await frames());
+    // Exactly one initialize — the caller's — followed by remote_control.
+    expect(f.filter((x) => x.request?.subtype === "initialize")).toHaveLength(1);
+    expect(f[0].request.appendSystemPrompt).toBe("ctx");
+    expect(f[1].request.subtype).toBe("remote_control");
+  });
+
+  it("enables Remote Control on an idle session after the fallback delay", async () => {
+    vi.useFakeTimers();
+    const { proc, adapter, frames } = setup();
+    adapter.attachStdio(proc);
+    expect((await frames())).toHaveLength(0);
+
+    await vi.advanceTimersByTimeAsync(5000);
+    const subtypes = (await frames()).map((f) => f.request?.subtype);
+    expect(subtypes).toEqual(["initialize", "remote_control"]);
+  });
+
+  it("records the session URL from the CLI's response", async () => {
+    const { proc, adapter, frames, pushStdout } = setup();
+    adapter.attachStdio(proc);
+    adapter.send({ type: "user_message", content: "hi" });
+    const rc = (await frames()).find((f) => f.request?.subtype === "remote_control");
+
+    pushStdout(JSON.stringify({
+      type: "control_response",
+      response: {
+        subtype: "success",
+        request_id: rc.request_id,
+        response: { session_url: "https://claude.ai/code/session_abc" },
+      },
+    }) + "\n");
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(adapter.remoteControlSessionUrl).toBe("https://claude.ai/code/session_abc");
+  });
+
+  it("does nothing when the setting is off", async () => {
+    vi.useFakeTimers();
+    mockSettings.claudeRemoteControlEnabled = false;
+    const { proc, adapter, frames } = setup();
+    adapter.attachStdio(proc);
+    adapter.send({ type: "user_message", content: "hi" });
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect((await frames()).some((f) => f.request?.subtype === "remote_control")).toBe(false);
   });
 });

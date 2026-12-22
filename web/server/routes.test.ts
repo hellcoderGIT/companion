@@ -1643,6 +1643,7 @@ describe("GET /api/settings", () => {
       keepaliveDetachedSessions: false,
       wedgeKillEnabled: true,
       silenceProbeEnabled: true,
+      claudeRemoteControlEnabled: true,
       claudeTransport: "stdio",
     });
   });
@@ -1722,6 +1723,7 @@ describe("GET /api/settings", () => {
       keepaliveDetachedSessions: false,
       wedgeKillEnabled: true,
       silenceProbeEnabled: true,
+      claudeRemoteControlEnabled: true,
       claudeTransport: "stdio",
     });
   });
@@ -1872,6 +1874,7 @@ describe("PUT /api/settings", () => {
       keepaliveDetachedSessions: false,
       wedgeKillEnabled: true,
       silenceProbeEnabled: true,
+      claudeRemoteControlEnabled: true,
       claudeTransport: "stdio",
     });
   });
@@ -2045,6 +2048,7 @@ describe("PUT /api/settings", () => {
     ["anthropicModel", 123, "anthropicModel must be a string"],
     ["wedgeKillEnabled", "yes", "wedgeKillEnabled must be a boolean"],
     ["proactiveKeepaliveEnabled", "yes", "proactiveKeepaliveEnabled must be a boolean"],
+    ["claudeRemoteControlEnabled", "yes", "claudeRemoteControlEnabled must be a boolean"],
     ["cliBridgeMode", "nonsense", "cliBridgeMode must be 'loopback' or 'jsonHandoff'"],
   ])("rejects a non-conforming %s with 400", async (field, value, expectedError) => {
     const res = await app.request("/api/settings", {
