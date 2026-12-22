@@ -535,6 +535,10 @@ export interface AppSettings {
   /** MagicUI dashboard view available (global default; users opt in per session). */
   magicUiEnabled: boolean;
   magicUiModel: string;
+  /** Model preselected for new Claude sessions ("" = automatic). */
+  defaultClaudeModel?: string;
+  /** Model preselected for new Codex sessions ("" = automatic). */
+  defaultCodexModel?: string;
   /** Whether the server can run Claude CLI-backed features (MagicUI watcher). */
   claudeCliAvailable: boolean;
   publicUrl: string;
@@ -1235,6 +1239,8 @@ export const api = {
     dashboardMaxSessionsPerRun?: number;
     magicUiEnabled?: boolean;
     magicUiModel?: string;
+    defaultClaudeModel?: string;
+    defaultCodexModel?: string;
     publicUrl?: string;
     updateChannel?: "stable" | "prerelease";
     behindRemoteMode?: "ask" | "pull" | "skip";

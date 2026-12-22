@@ -1636,6 +1636,8 @@ describe("GET /api/settings", () => {
       dashboardMaxSessionsPerRun: 30,
       magicUiEnabled: false,
       magicUiModel: "claude-haiku-4-5",
+      defaultClaudeModel: "",
+      defaultCodexModel: "",
       claudeCliAvailable: false,
       publicUrl: "",
       updateChannel: "stable",
@@ -1716,6 +1718,8 @@ describe("GET /api/settings", () => {
       dashboardMaxSessionsPerRun: 30,
       magicUiEnabled: false,
       magicUiModel: "claude-haiku-4-5",
+      defaultClaudeModel: "",
+      defaultCodexModel: "",
       claudeCliAvailable: false,
       publicUrl: "",
       updateChannel: "stable",
@@ -1867,6 +1871,8 @@ describe("PUT /api/settings", () => {
       dashboardMaxSessionsPerRun: 30,
       magicUiEnabled: false,
       magicUiModel: "claude-haiku-4-5",
+      defaultClaudeModel: "",
+      defaultCodexModel: "",
       claudeCliAvailable: false,
       publicUrl: "",
       updateChannel: "stable",
@@ -2042,6 +2048,20 @@ describe("PUT /api/settings", () => {
     );
   });
 
+  // The default-model settings accept any model ID (the live CLI list changes
+  // with upgrades, so there is no allowlist) and "" for automatic.
+  it("accepts default model settings and passes them trimmed to updateSettings", async () => {
+    const res = await app.request("/api/settings", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ defaultClaudeModel: " claude-opus-5-6 ", defaultCodexModel: "" }),
+    });
+    expect(res.status).toBe(200);
+    expect(settingsManager.updateSettings).toHaveBeenCalledWith(
+      expect.objectContaining({ defaultClaudeModel: "claude-opus-5-6", defaultCodexModel: "" }),
+    );
+  });
+
   // Rejects invalid updateChannel values that aren't "stable" or "prerelease"
   it("returns 400 for invalid updateChannel value", async () => {
     const res = await app.request("/api/settings", {
@@ -2068,6 +2088,10 @@ describe("PUT /api/settings", () => {
     ["claudeTransport", "warp-drive", 'claudeTransport must be "stdio" or "sdk"'],
     // Session-start pull policy: only the three known modes may land.
     ["behindRemoteMode", "always", 'behindRemoteMode must be "ask", "pull" or "skip"'],
+    // Default session models must look like a model ID ("" = automatic).
+    ["defaultClaudeModel", 7, "defaultClaudeModel must be a model ID or an empty string"],
+    ["defaultClaudeModel", "opus; rm -rf /", "defaultClaudeModel must be a model ID or an empty string"],
+    ["defaultCodexModel", false, "defaultCodexModel must be a model ID or an empty string"],
     ["linearAutoTransition", "yes", "linearAutoTransition must be a boolean"],
     ["linearAutoTransitionStateId", 7, "linearAutoTransitionStateId must be a string"],
     ["linearAutoTransitionStateName", 7, "linearAutoTransitionStateName must be a string"],

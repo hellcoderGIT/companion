@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { createPortal } from "react-dom";
 import { api, type CronJobInfo } from "../api.js";
-import { getModelsForBackend, getDefaultModel, type ModelOption } from "../utils/backends.js";
+import { getModelsForBackend, getDefaultModel, pickDefaultFromOptions, type ModelOption } from "../utils/backends.js";
 import { fetchBackendModelOptions } from "../utils/use-backend-models.js";
 import { FolderPicker } from "./FolderPicker.js";
 import { timeAgo } from "../utils/time-ago.js";
@@ -713,7 +713,7 @@ function JobForm({
       if (cancelled || !options) return;
       setDynamicModels(options);
       if (!options.some((m) => m.value === form.model)) {
-        update({ model: options[0].value });
+        update({ model: pickDefaultFromOptions(form.backendType, options) });
       }
     });
     return () => { cancelled = true; };

@@ -18,6 +18,7 @@ import { DockerUpdateDialog } from "./components/DockerUpdateDialog.js";
 import { isSandboxEnabled } from "./feature-flags.js";
 import { OnboardingModal } from "./components/OnboardingModal.js";
 import { useMagicUiActive } from "./magic-ui/useMagicUiActive.js";
+import { applyDefaultModelSettings } from "./utils/backends.js";
 
 // Lazy-loaded route-level pages (not needed for initial render)
 const Playground = lazy(() => import("./components/Playground.js").then((m) => ({ default: m.Playground })));
@@ -180,6 +181,8 @@ export default function App() {
     if (!isAuthenticated) return;
     api.getSettings().then((s) => {
       if (s.publicUrl) useStore.getState().setPublicUrl(s.publicUrl);
+      // Settings → "Default model" feeds getDefaultModel() for sessions, crons and agents.
+      applyDefaultModelSettings(s);
       useStore.getState().setMagicUiAvailable(!!s.magicUiEnabled && !!s.claudeCliAvailable);
       if (!s.onboardingCompleted) {
         setShowOnboarding(true);

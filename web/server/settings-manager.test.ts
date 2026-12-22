@@ -51,6 +51,8 @@ describe("settings-manager", () => {
       dashboardMaxSessionsPerRun: 30,
       magicUiEnabled: false,
       magicUiModel: "claude-haiku-4-5",
+      defaultClaudeModel: "",
+      defaultCodexModel: "",
       publicUrl: "",
       updateChannel: "stable",
       behindRemoteMode: "ask",
@@ -122,6 +124,8 @@ describe("settings-manager", () => {
       dashboardMaxSessionsPerRun: 30,
       magicUiEnabled: false,
       magicUiModel: "claude-haiku-4-5",
+      defaultClaudeModel: "",
+      defaultCodexModel: "",
       publicUrl: "",
       updateChannel: "stable",
       behindRemoteMode: "ask",
@@ -219,6 +223,8 @@ describe("settings-manager", () => {
       dashboardMaxSessionsPerRun: 30,
       magicUiEnabled: false,
       magicUiModel: "claude-haiku-4-5",
+      defaultClaudeModel: "",
+      defaultCodexModel: "",
       publicUrl: "",
       updateChannel: "stable",
       behindRemoteMode: "ask",
@@ -256,6 +262,23 @@ describe("settings-manager", () => {
     expect(updated.anthropicApiKey).toBe("sk-ant-key");
     expect(updated.anthropicModel).toBe("claude-haiku-3");
     expect(updated.linearApiKey).toBe("lin_api_123");
+  });
+
+  // Default session models: "" (automatic) by default, persisted when set,
+  // and a non-string on disk falls back to automatic.
+  it("defaults the default-model settings to automatic and persists them", () => {
+    expect(getSettings().defaultClaudeModel).toBe("");
+    expect(getSettings().defaultCodexModel).toBe("");
+    updateSettings({ defaultClaudeModel: "claude-opus-5-6", defaultCodexModel: "gpt-5.5" });
+    _resetForTest(settingsPath);
+    expect(getSettings().defaultClaudeModel).toBe("claude-opus-5-6");
+    expect(getSettings().defaultCodexModel).toBe("gpt-5.5");
+  });
+
+  it("normalizes a non-string persisted default model to automatic", () => {
+    writeFileSync(settingsPath, JSON.stringify({ defaultClaudeModel: 42 }), "utf-8");
+    _resetForTest(settingsPath);
+    expect(getSettings().defaultClaudeModel).toBe("");
   });
 
   it("updates updateChannel to prerelease", () => {

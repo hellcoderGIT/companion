@@ -7,7 +7,7 @@ import {
 import { join, dirname } from "node:path";
 import { COMPANION_HOME } from "./paths.js";
 
-export const DEFAULT_ANTHROPIC_MODEL = "claude-opus-5-5";
+export const DEFAULT_ANTHROPIC_MODEL = "claude-opus-5-6";
 
 /**
  * Nightly dashboard summarization runs over every active session, so it
@@ -108,6 +108,14 @@ export interface CompanionSettings {
   magicUiEnabled: boolean;
   /** Model used by the MagicUI watcher. Cheap-by-default (Haiku). */
   magicUiModel: string;
+  /**
+   * Model preselected for new Claude sessions, crons and agents. Empty =
+   * automatic (the CLI's recommended default, else the built-in list's first).
+   * Optional in fixtures; normalize() applies "".
+   */
+  defaultClaudeModel?: string;
+  /** Same as defaultClaudeModel, for Codex. */
+  defaultCodexModel?: string;
   publicUrl: string;
   updateChannel: UpdateChannel;
   /** See BehindRemoteMode. Optional in fixtures; normalize() applies the "ask" default. */
@@ -205,6 +213,8 @@ let settings: CompanionSettings = {
   dashboardMaxSessionsPerRun: DEFAULT_DASHBOARD_MAX_SESSIONS_PER_RUN,
   magicUiEnabled: false,
   magicUiModel: DEFAULT_MAGIC_UI_MODEL,
+  defaultClaudeModel: "",
+  defaultCodexModel: "",
   publicUrl: "",
   updateChannel: "stable",
   behindRemoteMode: "ask",
@@ -266,6 +276,8 @@ function normalize(raw: Partial<CompanionSettings> | null | undefined): Companio
       typeof raw?.magicUiModel === "string" && raw.magicUiModel.trim()
         ? raw.magicUiModel.trim()
         : DEFAULT_MAGIC_UI_MODEL,
+    defaultClaudeModel: typeof raw?.defaultClaudeModel === "string" ? raw.defaultClaudeModel.trim() : "",
+    defaultCodexModel: typeof raw?.defaultCodexModel === "string" ? raw.defaultCodexModel.trim() : "",
     publicUrl: typeof raw?.publicUrl === "string" ? raw.publicUrl.trim().replace(/\/+$/, "") : "",
     updateChannel: raw?.updateChannel === "prerelease" ? "prerelease" : "stable",
     behindRemoteMode:
@@ -310,7 +322,7 @@ export function getSettings(): CompanionSettings {
 }
 
 export function updateSettings(
-  patch: Partial<Pick<CompanionSettings, "anthropicApiKey" | "anthropicModel" | "claudeCodeOAuthToken" | "openaiApiKey" | "onboardingCompleted" | "linearApiKey" | "linearAutoTransition" | "linearAutoTransitionStateId" | "linearAutoTransitionStateName" | "linearArchiveTransition" | "linearArchiveTransitionStateId" | "linearArchiveTransitionStateName" | "linearOAuthClientId" | "linearOAuthClientSecret" | "linearOAuthWebhookSecret" | "linearOAuthAccessToken" | "linearOAuthRefreshToken" | "aiValidationEnabled" | "aiValidationAutoApprove" | "aiValidationAutoDeny" | "dashboardEnabled" | "dashboardModel" | "dashboardRunHour" | "dashboardMaxSessionsPerRun" | "magicUiEnabled" | "magicUiModel" | "publicUrl" | "updateChannel" | "behindRemoteMode" | "dockerAutoUpdate" | "proactiveKeepaliveEnabled" | "keepaliveDetachedSessions" | "wedgeKillEnabled" | "silenceProbeEnabled" | "claudeTransport" | "cliBridgeMode" | "claudeBridgeMode" | "claudeBridgeIngressUrl" | "claudeCompatBannerDismissedVersion">>,
+  patch: Partial<Pick<CompanionSettings, "anthropicApiKey" | "anthropicModel" | "claudeCodeOAuthToken" | "openaiApiKey" | "onboardingCompleted" | "linearApiKey" | "linearAutoTransition" | "linearAutoTransitionStateId" | "linearAutoTransitionStateName" | "linearArchiveTransition" | "linearArchiveTransitionStateId" | "linearArchiveTransitionStateName" | "linearOAuthClientId" | "linearOAuthClientSecret" | "linearOAuthWebhookSecret" | "linearOAuthAccessToken" | "linearOAuthRefreshToken" | "aiValidationEnabled" | "aiValidationAutoApprove" | "aiValidationAutoDeny" | "dashboardEnabled" | "dashboardModel" | "dashboardRunHour" | "dashboardMaxSessionsPerRun" | "magicUiEnabled" | "magicUiModel" | "defaultClaudeModel" | "defaultCodexModel" | "publicUrl" | "updateChannel" | "behindRemoteMode" | "dockerAutoUpdate" | "proactiveKeepaliveEnabled" | "keepaliveDetachedSessions" | "wedgeKillEnabled" | "silenceProbeEnabled" | "claudeTransport" | "cliBridgeMode" | "claudeBridgeMode" | "claudeBridgeIngressUrl" | "claudeCompatBannerDismissedVersion">>,
 ): CompanionSettings {
   ensureLoaded();
   settings = normalize({
@@ -340,6 +352,8 @@ export function updateSettings(
     dashboardMaxSessionsPerRun: patch.dashboardMaxSessionsPerRun ?? settings.dashboardMaxSessionsPerRun,
     magicUiEnabled: patch.magicUiEnabled ?? settings.magicUiEnabled,
     magicUiModel: patch.magicUiModel ?? settings.magicUiModel,
+    defaultClaudeModel: patch.defaultClaudeModel ?? settings.defaultClaudeModel,
+    defaultCodexModel: patch.defaultCodexModel ?? settings.defaultCodexModel,
     publicUrl: patch.publicUrl ?? settings.publicUrl,
     updateChannel: patch.updateChannel ?? settings.updateChannel,
     behindRemoteMode: patch.behindRemoteMode ?? settings.behindRemoteMode,

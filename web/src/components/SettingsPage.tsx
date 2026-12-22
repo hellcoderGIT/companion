@@ -5,6 +5,47 @@ import { CodexAuthPanel } from "./CodexAuthPanel.js";
 import { useStore } from "../store.js";
 import { getTelemetryPreferenceEnabled, setTelemetryPreferenceEnabled } from "../analytics.js";
 import { navigateToSession, navigateHome } from "../utils/routing.js";
+import { useBackendModels } from "../utils/use-backend-models.js";
+import { setPreferredDefaultModel } from "../utils/backends.js";
+import type { BackendType } from "../types.js";
+
+/**
+ * "Default model" picker for one backend. Options come from the live model
+ * list (installed CLI / Codex app-server), falling back to the static list.
+ * "" = automatic: whatever the CLI recommends.
+ */
+function DefaultModelSelect({
+  backend,
+  label,
+  value,
+  onChange,
+}: {
+  backend: BackendType;
+  label: string;
+  value: string;
+  onChange: (next: string) => void;
+}) {
+  const models = useBackendModels(backend);
+  const id = `default-model-${backend}`;
+  return (
+    <div className="flex items-center justify-between px-3 py-2 min-h-[44px] rounded-lg text-sm bg-cc-hover text-cc-fg">
+      <label htmlFor={id}>{label}</label>
+      <select
+        id={id}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        className="ml-3 max-w-[60%] px-2 py-1.5 text-xs bg-cc-bg rounded-lg border border-cc-border text-cc-fg focus:outline-none focus:ring-1 focus:ring-cc-primary"
+      >
+        <option value="">Automatic (CLI default)</option>
+        {/* Keep a saved model selectable even if the current CLI no longer lists it. */}
+        {value && !models.some((m) => m.value === value) && <option value={value}>{value}</option>}
+        {models.map((m) => (
+          <option key={m.value} value={m.value}>{m.label}</option>
+        ))}
+      </select>
+    </div>
+  );
+}
 
 interface SettingsPageProps {
   embedded?: boolean;
@@ -50,6 +91,8 @@ export function SettingsPage({ embedded = false }: SettingsPageProps) {
   const setUpdateOverlayActive = useStore((s) => s.setUpdateOverlayActive);
   const notificationApiAvailable = typeof Notification !== "undefined";
   const [updateChannel, setUpdateChannel] = useState<"stable" | "prerelease">("stable");
+  const [defaultClaudeModel, setDefaultClaudeModel] = useState("");
+  const [defaultCodexModel, setDefaultCodexModel] = useState("");
   const [dockerAutoUpdate, setDockerAutoUpdate] = useState(false);
   const [proactiveKeepaliveEnabled, setProactiveKeepaliveEnabled] = useState(true);
   const [behindRemoteMode, setBehindRemoteMode] = useState<"ask" | "pull" | "skip">("ask");
@@ -163,6 +206,8 @@ export function SettingsPage({ embedded = false }: SettingsPageProps) {
         if (typeof s.magicUiModel === "string" && s.magicUiModel) setMagicUiModel(s.magicUiModel);
         if (typeof s.claudeCliAvailable === "boolean") setClaudeCliAvailable(s.claudeCliAvailable);
         if (s.updateChannel === "stable" || s.updateChannel === "prerelease") setUpdateChannel(s.updateChannel);
+        if (typeof s.defaultClaudeModel === "string") setDefaultClaudeModel(s.defaultClaudeModel);
+        if (typeof s.defaultCodexModel === "string") setDefaultCodexModel(s.defaultCodexModel);
         if (typeof s.dockerAutoUpdate === "boolean") setDockerAutoUpdate(s.dockerAutoUpdate);
         if (typeof s.proactiveKeepaliveEnabled === "boolean") setProactiveKeepaliveEnabled(s.proactiveKeepaliveEnabled);
         if (s.behindRemoteMode === "ask" || s.behindRemoteMode === "pull" || s.behindRemoteMode === "skip") setBehindRemoteMode(s.behindRemoteMode);
@@ -400,6 +445,43 @@ export function SettingsPage({ embedded = false }: SettingsPageProps) {
                   <span>Theme</span>
                   <span className="text-xs text-cc-muted">{darkMode ? "Dark" : "Light"}</span>
                 </button>
+
+                <DefaultModelSelect
+                  backend="claude"
+                  label="Default model (Claude Code)"
+                  value={defaultClaudeModel}
+                  onChange={async (next) => {
+                    const prev = defaultClaudeModel;
+                    setDefaultClaudeModel(next);
+                    setPreferredDefaultModel("claude", next);
+                    try {
+                      await api.updateSettings({ defaultClaudeModel: next });
+                    } catch {
+                      setDefaultClaudeModel(prev);
+                      setPreferredDefaultModel("claude", prev);
+                    }
+                  }}
+                />
+                <DefaultModelSelect
+                  backend="codex"
+                  label="Default model (Codex)"
+                  value={defaultCodexModel}
+                  onChange={async (next) => {
+                    const prev = defaultCodexModel;
+                    setDefaultCodexModel(next);
+                    setPreferredDefaultModel("codex", next);
+                    try {
+                      await api.updateSettings({ defaultCodexModel: next });
+                    } catch {
+                      setDefaultCodexModel(prev);
+                      setPreferredDefaultModel("codex", prev);
+                    }
+                  }}
+                />
+                <p className="text-xs text-cc-muted px-1">
+                  Preselected for new sessions, scheduled tasks and agents. You can still switch per session.
+                  Automatic uses the model the installed CLI recommends.
+                </p>
 
                 <button
                   type="button"
