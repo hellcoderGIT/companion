@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.131.0](https://github.com/hellcoderGIT/companion/compare/companion-v0.130.0...companion-v0.131.0) (2026-12-23)
+
+
+### Features
+
+* **git:** never block session start on a failed pull ([#160](https://github.com/hellcoderGIT/companion/issues/160)) ([759960e](https://github.com/hellcoderGIT/companion/commit/759960eefa2595061dc5e4f5755919eaba2b2cd9))
+* **models:** default to Opus 5.6 and add a "Default model" setting ([#161](https://github.com/hellcoderGIT/companion/issues/161)) ([227a254](https://github.com/hellcoderGIT/companion/commit/227a254e039f8db0cbbfb0774357b00fd42ca6d5))
+
 ## [0.130.0](https://github.com/hellcoderGIT/companion/compare/companion-v0.129.0...companion-v0.130.0) (2026-12-17)
 
 
