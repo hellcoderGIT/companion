@@ -18,7 +18,7 @@ import { generateUniqueSessionName } from "../utils/names.js";
 import { getRecentDirs, addRecentDir } from "../utils/recent-dirs.js";
 import { navigateToSession } from "../utils/routing.js";
 import { isSandboxEnabled } from "../feature-flags.js";
-import { getModelsForBackend, getModesForBackend, getEffortsForModel, getDefaultModel, getDefaultMode, getPreferredDefaultModel, applyDefaultModelSettings, type ModelOption } from "../utils/backends.js";
+import { getModelsForBackend, getModesForBackend, getEffortsForModel, CLAUDE_COMPACT_WINDOWS, getDefaultModel, getDefaultMode, getPreferredDefaultModel, applyDefaultModelSettings, type ModelOption } from "../utils/backends.js";
 import { fetchBackendModelOptions } from "../utils/use-backend-models.js";
 import type { BackendType } from "../types.js";
 import { EnvManager } from "./EnvManager.js";
@@ -135,6 +135,9 @@ export function HomePage() {
   // Reasoning-effort level for Claude sessions. Persisted across reloads so the
   // user's chosen effort sticks; empty string = the model's built-in default.
   const [effort, setEffort] = useState(() => localStorage.getItem("cc-effort") || "");
+  // Auto-compact window for Claude sessions, persisted like effort.
+  // "" = Claude Code's own default (no env var sent).
+  const [compactWindow, setCompactWindow] = useState(() => localStorage.getItem("cc-compact-window") || "");
   const [cwd, setCwd] = useState(() => getRecentDirs()[0] || "");
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
@@ -183,6 +186,7 @@ export function HomePage() {
   const [showModelDropdown, setShowModelDropdown] = useState(false);
   const [showModeDropdown, setShowModeDropdown] = useState(false);
   const [showEffortDropdown, setShowEffortDropdown] = useState(false);
+  const [showCompactDropdown, setShowCompactDropdown] = useState(false);
   const [showFolderPicker, setShowFolderPicker] = useState(false);
   const [showBranchingControls, setShowBranchingControls] = useState(false);
   const [resumeSessionAt, setResumeSessionAt] = useState("");
@@ -215,6 +219,7 @@ export function HomePage() {
   const modelDropdownRef = useRef<HTMLDivElement>(null);
   const modeDropdownRef = useRef<HTMLDivElement>(null);
   const effortDropdownRef = useRef<HTMLDivElement>(null);
+  const compactDropdownRef = useRef<HTMLDivElement>(null);
   const envDropdownRef = useRef<HTMLDivElement>(null);
 
   const currentSessionId = useStore((s) => s.currentSessionId);
@@ -356,6 +361,9 @@ export function HomePage() {
       if (effortDropdownRef.current && !effortDropdownRef.current.contains(e.target as Node)) {
         setShowEffortDropdown(false);
       }
+      if (compactDropdownRef.current && !compactDropdownRef.current.contains(e.target as Node)) {
+        setShowCompactDropdown(false);
+      }
       if (envDropdownRef.current && !envDropdownRef.current.contains(e.target as Node)) {
         setShowEnvDropdown(false);
       }
@@ -387,6 +395,7 @@ export function HomePage() {
   const selectedModel = MODELS.find((m) => m.value === model) || MODELS[0];
   const selectedMode = MODES.find((m) => m.value === mode) || MODES[0];
   const selectedEffort = EFFORTS.find((e) => e.value === effort) || EFFORTS[0];
+  const selectedCompact = CLAUDE_COMPACT_WINDOWS.find((c) => c.value === compactWindow) || CLAUDE_COMPACT_WINDOWS[0];
   const logoSrc = backend === "codex" ? "/logo-codex.svg" : "/logo.svg";
   const dirLabel = cwd ? cwd.split("/").pop() || cwd : "Select folder";
   const trimmedResumeSessionAt = useMemo(() => resumeSessionAt.trim(), [resumeSessionAt]);
@@ -765,6 +774,8 @@ export function HomePage() {
           // An effort the selected model doesn't support is dropped (not cleared
           // from the saved preference) so the model falls back to its default.
           effort: backend === "claude" && effort && EFFORTS.some((e) => e.value === effort) ? effort : undefined,
+          // Unset = Claude Code's default window; Codex has no such knob.
+          autoCompactWindow: backend === "claude" && selectedCompact.value ? selectedCompact.value : undefined,
           cwd: effectiveCwd || undefined,
           envSlug: selectedEnv || undefined,
           sandboxEnabled: sandboxEnabled ? true : undefined,
@@ -1199,6 +1210,47 @@ export function HomePage() {
                         }`}
                       >
                         {e.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Auto-compact window (Claude only — Codex has no equivalent) */}
+            {backend === "claude" && (
+              <div className="relative" ref={compactDropdownRef}>
+                <button
+                  onClick={() => setShowCompactDropdown(!showCompactDropdown)}
+                  aria-expanded={showCompactDropdown}
+                  aria-label="Auto-compact window"
+                  title="Auto-compact window: how full the context gets before Claude compacts it"
+                  className="flex items-center gap-1 px-2 py-1 text-[11px] sm:text-xs text-cc-muted hover:text-cc-fg rounded-lg hover:bg-cc-hover transition-colors cursor-pointer"
+                >
+                  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" className="w-3 h-3">
+                    <path d="M3 3h10v10H3zM6 6l2 2 2-2M6 10l2-2 2 2" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
+                  <span>{selectedCompact.short}</span>
+                  <svg viewBox="0 0 16 16" fill="currentColor" className="w-2.5 h-2.5 opacity-40">
+                    <path d="M4 6l4 4 4-4" />
+                  </svg>
+                </button>
+                {showCompactDropdown && (
+                  <div className="absolute left-0 bottom-full mb-1 w-44 bg-cc-card border border-cc-border rounded-[10px] shadow-lg z-10 py-1 overflow-hidden">
+                    <div className="px-3 py-1.5 text-[10px] uppercase tracking-wide text-cc-muted">Compact at</div>
+                    {CLAUDE_COMPACT_WINDOWS.map((c) => (
+                      <button
+                        key={c.value || "default"}
+                        onClick={() => {
+                          setCompactWindow(c.value);
+                          localStorage.setItem("cc-compact-window", c.value);
+                          setShowCompactDropdown(false);
+                        }}
+                        className={`w-full px-3 py-2 text-xs text-left hover:bg-cc-hover transition-colors cursor-pointer ${
+                          c.value === compactWindow ? "text-cc-primary font-medium" : "text-cc-fg"
+                        }`}
+                      >
+                        {c.label}
                       </button>
                     ))}
                   </div>

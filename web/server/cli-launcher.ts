@@ -64,6 +64,20 @@ async function findFreePort(
   throw new Error(`No free port found in range ${start}-${end}`);
 }
 
+/** Auto-compact window sizes a session can pin (tokens). Anything else is ignored. */
+export const AUTO_COMPACT_WINDOWS = ["400000", "1000000"] as const;
+
+/**
+ * Env the Claude CLI reads for its auto-compact threshold. Only set when the
+ * session picked a size: unset means "Claude Code's own default" (400k for
+ * Opus 5.6 on CLI 2.1.354). The CLI rejects "auto", so it is never sent.
+ */
+export function autoCompactWindowEnv(value: string | undefined): Record<string, string> {
+  return value && (AUTO_COMPACT_WINDOWS as readonly string[]).includes(value)
+    ? { CLAUDE_CODE_AUTO_COMPACT_WINDOW: value }
+    : {};
+}
+
 function sanitizeSpawnArgsForLog(args: string[]): string {
   const secretKeyPattern = /(token|key|secret|password)/i;
   const out = [...args];
@@ -94,6 +108,8 @@ export interface SdkSessionInfo {
   permissionMode?: string;
   /** Reasoning-effort level (low|medium|high|xhigh|max) passed to the CLI's --effort flag. Empty/undefined = model default. Claude only. */
   effort?: string;
+  /** Auto-compact window in tokens ("400000" | "1000000"), sent as CLAUDE_CODE_AUTO_COMPACT_WINDOW. Undefined = Claude Code default. Claude only. */
+  autoCompactWindow?: string;
   cwd: string;
   createdAt: number;
   /** The CLI's internal session ID (from system.init), used for --resume */
@@ -168,6 +184,8 @@ export interface LaunchOptions {
   permissionMode?: string;
   /** Reasoning-effort level (low|medium|high|xhigh|max). Empty/undefined = model default. Claude only. */
   effort?: string;
+  /** Auto-compact window in tokens ("400000" | "1000000"). Undefined = Claude Code default. Claude only. */
+  autoCompactWindow?: string;
   cwd?: string;
   claudeBinary?: string;
   codexBinary?: string;
@@ -396,6 +414,9 @@ export class CliLauncher {
     };
 
     if (options.userName) info.userName = options.userName;
+    if (backendType === "claude" && Object.keys(autoCompactWindowEnv(options.autoCompactWindow)).length) {
+      info.autoCompactWindow = options.autoCompactWindow;
+    }
 
     if (options.resumeSessionAt) {
       info.resumeSessionAt = options.resumeSessionAt;
@@ -594,6 +615,12 @@ export class CliLauncher {
    * stderr-tail capture for exit classification. The SDK owns the subprocess,
    * so there is no `this.processes` entry and no PID-based liveness.
    */
+  /** Session env plus the per-session Claude tunables that travel as env vars. */
+  private claudeEnv(info: SdkSessionInfo, env: Record<string, string> | undefined): Record<string, string> | undefined {
+    const extra = autoCompactWindowEnv(info.autoCompactWindow);
+    return Object.keys(extra).length ? { ...(env ?? {}), ...extra } : env;
+  }
+
   private spawnSdk(
     sessionId: string,
     info: SdkSessionInfo,
@@ -660,7 +687,7 @@ export class CliLauncher {
       resume: options.resumeSessionId,
       resumeSessionAt: options.resumeSessionAt,
       forkSession: options.forkSession,
-      env: files ? { ...(options.env ?? {}), ...files.env } : options.env,
+      env: this.claudeEnv(info, files ? { ...(options.env ?? {}), ...files.env } : options.env),
       claudeBinary: binary,
       appendSystemPrompt: files?.prompt,
       additionalDirectories: files ? [files.dir] : undefined,
@@ -742,6 +769,7 @@ export class CliLauncher {
       args.push("--add-dir", files.dir);
       options = { ...options, env: { ...(options.env ?? {}), ...files.env } };
     }
+    options = { ...options, env: this.claudeEnv(info, options.env) };
 
     if (options.model) {
       args.push("--model", options.model);

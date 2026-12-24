@@ -497,6 +497,77 @@ describe("HomePage", () => {
     expect(screen.queryByLabelText("Reasoning effort")).not.toBeInTheDocument();
   });
 
+  // ─── Auto-compact window ────────────────────────────────────────────────────
+
+  it("defaults the auto-compact window to Claude's default and sends nothing", async () => {
+    // "Claude default" must leave autoCompactWindow undefined so the CLI keeps
+    // its own window (400k on Opus 5.6).
+    mockStoreGetState.mockReturnValue(buildStoreMock());
+    createSessionStreamMock.mockResolvedValue({ sessionId: "s-ctx-default", state: "starting", cwd: "/repo" });
+
+    render(<HomePage />);
+    await waitFor(() => expect(screen.getByText("repo")).toBeInTheDocument());
+    expect(screen.getByLabelText("Auto-compact window")).toHaveTextContent("Ctx default");
+
+    fireEvent.change(
+      screen.getByPlaceholderText("Fix a bug, build a feature, refactor code..."),
+      { target: { value: "do a thing" } },
+    );
+    fireEvent.click(screen.getByTitle("Send message"));
+    await waitFor(() => {
+      expect(createSessionStreamMock).toHaveBeenCalledWith(
+        expect.objectContaining({ autoCompactWindow: undefined }),
+        expect.any(Function),
+      );
+    });
+  });
+
+  it("picks 1M, persists it, and sends it in the create payload", async () => {
+    mockStoreGetState.mockReturnValue(buildStoreMock());
+    createSessionStreamMock.mockResolvedValue({ sessionId: "s-ctx-1m", state: "starting", cwd: "/repo" });
+
+    render(<HomePage />);
+    await waitFor(() => expect(screen.getByText("repo")).toBeInTheDocument());
+
+    fireEvent.click(screen.getByLabelText("Auto-compact window"));
+    fireEvent.click(screen.getByText("1M tokens"));
+    expect(screen.getByLabelText("Auto-compact window")).toHaveTextContent("Ctx 1M");
+    expect(localStorage.getItem("cc-compact-window")).toBe("1000000");
+
+    fireEvent.change(
+      screen.getByPlaceholderText("Fix a bug, build a feature, refactor code..."),
+      { target: { value: "do a thing" } },
+    );
+    fireEvent.click(screen.getByTitle("Send message"));
+    await waitFor(() => {
+      expect(createSessionStreamMock).toHaveBeenCalledWith(
+        expect.objectContaining({ autoCompactWindow: "1000000" }),
+        expect.any(Function),
+      );
+    });
+  });
+
+  it("restores a saved 400k window and passes axe with the dropdown open", async () => {
+    localStorage.setItem("cc-compact-window", "400000");
+    const { container } = render(<HomePage />);
+    await screen.findByPlaceholderText("Fix a bug, build a feature, refactor code...");
+    const button = screen.getByLabelText("Auto-compact window");
+    expect(button).toHaveTextContent("Ctx 400k");
+    fireEvent.click(button);
+    expect(screen.getByText("Claude default")).toBeInTheDocument();
+    const { axe } = await import("vitest-axe");
+    expect(await axe(container)).toHaveNoViolations();
+  });
+
+  it("hides the auto-compact window picker for Codex", async () => {
+    // Codex has no auto-compact window knob, so the picker must not render.
+    mockApi.getBackendModels.mockResolvedValue([]);
+    localStorage.setItem("cc-backend", "codex");
+    render(<HomePage />);
+    await screen.findByPlaceholderText("Fix a bug, build a feature, refactor code...");
+    expect(screen.queryByLabelText("Auto-compact window")).not.toBeInTheDocument();
+  });
+
   // ─── Mode dropdown interaction ──────────────────────────────────────────────
 
   it("opens and selects from the mode dropdown", async () => {
