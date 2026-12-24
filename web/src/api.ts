@@ -215,6 +215,8 @@ export interface CreateSessionOpts {
   permissionMode?: string;
   /** Reasoning-effort level (low|medium|high|xhigh|max). Empty/undefined = model default. Claude only. */
   effort?: string;
+  /** Auto-compact window in tokens ("400000" | "1000000"). Undefined = Claude Code default. Claude only. */
+  autoCompactWindow?: string;
   cwd?: string;
   claudeBinary?: string;
   codexBinary?: string;

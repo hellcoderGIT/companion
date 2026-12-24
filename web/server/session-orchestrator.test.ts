@@ -818,6 +818,19 @@ describe("SessionOrchestrator", () => {
       );
     });
 
+    // The session-start auto-compact window reaches the launcher for Claude,
+    // and is dropped for Codex (which has no such setting).
+    it("passes autoCompactWindow to the launcher for Claude only", async () => {
+      await orchestrator.createSession({ cwd: "/test", backend: "claude", autoCompactWindow: "1000000" });
+      expect(deps.launcher.launch).toHaveBeenLastCalledWith(
+        expect.objectContaining({ autoCompactWindow: "1000000" }),
+      );
+      await orchestrator.createSession({ cwd: "/test", backend: "codex", autoCompactWindow: "1000000" });
+      expect(deps.launcher.launch).toHaveBeenLastCalledWith(
+        expect.objectContaining({ autoCompactWindow: undefined }),
+      );
+    });
+
     // ── Global token injection from settings ───────────────────────────
 
     // Verifies that CLAUDE_CODE_OAUTH_TOKEN is injected from global settings

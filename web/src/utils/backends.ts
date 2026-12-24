@@ -114,6 +114,25 @@ export const CLAUDE_EFFORTS: EffortOption[] = [
   { value: "max", label: "Max" },
 ];
 
+/**
+ * Auto-compact window choices for Claude sessions (sent to the CLI as
+ * CLAUDE_CODE_AUTO_COMPACT_WINDOW). "" = no env var, so Claude Code keeps its
+ * own default (400k on Opus 5.6 as of CLI 2.1.354). Codex has no equivalent.
+ */
+export interface CompactWindowOption {
+  value: string;
+  /** Full label in the dropdown. */
+  label: string;
+  /** Short label on the toolbar button. */
+  short: string;
+}
+
+export const CLAUDE_COMPACT_WINDOWS: CompactWindowOption[] = [
+  { value: "", label: "Claude default", short: "Ctx default" },
+  { value: "400000", label: "400k tokens", short: "Ctx 400k" },
+  { value: "1000000", label: "1M tokens", short: "Ctx 1M" },
+];
+
 // Agent-specific modes: "plan" is excluded because agents are autonomous
 // and cannot wait for human plan approval.
 export const CLAUDE_AGENT_MODES: ModeOption[] = [

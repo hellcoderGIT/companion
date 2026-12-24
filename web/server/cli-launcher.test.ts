@@ -302,6 +302,38 @@ describe("launch", () => {
     expect(cmdAndArgs).not.toContain("--effort");
   });
 
+  it("sets CLAUDE_CODE_AUTO_COMPACT_WINDOW when an auto-compact window is chosen (stdio)", () => {
+    // The session-start "Ctx" picker sends "1000000"; the CLI reads it from env.
+    const info = launcher.launch({ cwd: "/tmp", autoCompactWindow: "1000000" });
+    const [, options] = mockSpawn.mock.calls[0];
+    expect(options.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBe("1000000");
+    // Persisted on the session so relaunch/resume keeps the same window.
+    expect(info.autoCompactWindow).toBe("1000000");
+  });
+
+  it("leaves the auto-compact window to Claude Code when unset or invalid", () => {
+    // "Claude default" sends nothing; unknown values (e.g. "auto", which the CLI
+    // rejects) are dropped rather than forwarded.
+    launcher.launch({ cwd: "/tmp", autoCompactWindow: "auto" });
+    const [, options] = mockSpawn.mock.calls[0];
+    expect(options.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBeUndefined();
+    expect(launcher.getSession("test-session-id")?.autoCompactWindow).toBeUndefined();
+  });
+
+  it("passes the auto-compact window into containers via docker -e", () => {
+    launcher.launch({
+      cwd: "/tmp",
+      autoCompactWindow: "400000",
+      containerId: "abc123def456",
+      containerName: "companion-test",
+      containerImage: "companion:latest",
+    });
+    const [cmdAndArgs] = mockSpawn.mock.calls[0];
+    const idx = cmdAndArgs.indexOf("CLAUDE_CODE_AUTO_COMPACT_WINDOW=400000");
+    expect(idx).toBeGreaterThan(0);
+    expect(cmdAndArgs[idx - 1]).toBe("-e");
+  });
+
   it("downgrades bypassPermissions to acceptEdits for containerized Claude sessions", () => {
     launcher.launch({
       cwd: "/tmp/project",
@@ -1695,6 +1727,18 @@ describe("SDK transport spawn", () => {
     expect(killed).toBe(true);
     expect(sdkMockState.instances[0].abort).toHaveBeenCalledOnce();
     expect(launcher.getSession("test-session-id")?.state).toBe("exited");
+  });
+
+  it("hands the auto-compact window to the SDK env and keeps it on relaunch", async () => {
+    // SDK transport: the window travels as CLAUDE_CODE_AUTO_COMPACT_WINDOW in the
+    // adapter env, and a relaunch (Reconnect / resume) must keep it.
+    launcher.launch({ cwd: "/tmp", autoCompactWindow: "400000", env: { MY_VAR: "x" } });
+    const env0 = sdkMockState.instances[0].attachOptions?.env as Record<string, string>;
+    expect(env0.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBe("400000");
+    expect(env0.MY_VAR).toBe("x");
+    await launcher.relaunch("test-session-id");
+    const env1 = sdkMockState.instances[1].attachOptions?.env as Record<string, string>;
+    expect(env1.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBe("400000");
   });
 
   it("relaunch aborts the old SDK adapter before spawning the new one", async () => {
