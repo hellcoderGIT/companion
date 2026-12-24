@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.132.0](https://github.com/hellcoderGIT/companion/compare/companion-v0.131.0...companion-v0.132.0) (2026-12-24)
+
+
+### Features
+
+* **session:** choose the auto-compact window at session start ([#163](https://github.com/hellcoderGIT/companion/issues/163)) ([2cce0e9](https://github.com/hellcoderGIT/companion/commit/2cce0e963af9c4c65a4a784dc00a60d740a81753))
+
 ## [0.131.0](https://github.com/hellcoderGIT/companion/compare/companion-v0.130.0...companion-v0.131.0) (2026-12-23)
 
 
