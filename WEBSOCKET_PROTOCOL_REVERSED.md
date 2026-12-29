@@ -287,6 +287,13 @@ interface BrowserUserMessage {
 - `COMPANION_MAX_ATTACHMENT_BYTES` (default `25 MB`) — per-file
 - `COMPANION_MAX_TOTAL_ATTACHMENT_BYTES` (default `100 MB`) — per-message
 
+**Large attachments** do not travel in the WebSocket message. Beyond 8 MB in total the
+browser first uploads them with `POST /api/sessions/:id/uploads?name=<file>` (raw bytes,
+`application/octet-stream`), which stores the file in `<cwd>/.companion-uploads/` and returns
+its `path`. The `user_message` then carries that `path` with empty `data`, and the adapter
+only references it. The browser counts a `user_message` as delivered when the server echoes
+its `client_msg_id`; until then it sends it again after every reconnect.
+
 **Bridge dispatch** (per attachment):
 - `image/*` → inline as `{ type: "image", source: { type: "base64", media_type, data } }` content block
 - `application/pdf` → inline as `{ type: "document", source: { type: "base64", media_type, data } }` content block

@@ -1,6 +1,6 @@
 import type { StateCreator } from "zustand";
 import type { AppState } from "./index.js";
-import type { ChatMessage } from "../types.js";
+import type { ChatMessage, MessageDelivery } from "../types.js";
 
 export interface ChatSlice {
   messages: Map<string, ChatMessage[]>;
@@ -13,6 +13,8 @@ export interface ChatSlice {
 
   appendMessage: (sessionId: string, msg: ChatMessage) => void;
   setMessages: (sessionId: string, msgs: ChatMessage[]) => void;
+  /** Set or clear (undefined) the sending state of an own message. */
+  setMessageDelivery: (sessionId: string, messageId: string, delivery: MessageDelivery | undefined) => void;
   updateLastAssistantMessage: (sessionId: string, updater: (msg: ChatMessage) => ChatMessage) => void;
   setStreaming: (sessionId: string, text: string | null) => void;
   setStreamingStats: (sessionId: string, stats: { startedAt?: number; outputTokens?: number } | null) => void;
@@ -46,6 +48,16 @@ export const createChatSlice: StateCreator<AppState, [], [], ChatSlice> = (set) 
     set((s) => {
       const messages = new Map(s.messages);
       messages.set(sessionId, msgs);
+      return { messages };
+    }),
+
+  setMessageDelivery: (sessionId, messageId, delivery) =>
+    set((s) => {
+      const list = s.messages.get(sessionId);
+      const idx = list?.findIndex((m) => m.id === messageId) ?? -1;
+      if (!list || idx < 0 || list[idx].delivery === delivery) return s;
+      const messages = new Map(s.messages);
+      messages.set(sessionId, list.map((m, i) => (i === idx ? { ...m, delivery } : m)));
       return { messages };
     }),
 

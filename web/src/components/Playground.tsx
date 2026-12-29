@@ -318,6 +318,14 @@ const MSG_USER_IMAGE: ChatMessage = {
   timestamp: Date.now() - 55000,
 };
 
+const MSG_USER_LARGE_FILE: ChatMessage = {
+  id: "msg-2b",
+  role: "user",
+  content: "Here's the full export",
+  attachments: [{ name: "export.zip", media_type: "application/zip", data: "", size: 14_260_633 }],
+  timestamp: Date.now() - 54000,
+};
+
 const MSG_ASSISTANT: ChatMessage = {
   id: "msg-3",
   role: "assistant",
@@ -1183,6 +1191,17 @@ export function Playground() {
             </Card>
             <Card label="User message with image">
               <MessageBubble message={MSG_USER_IMAGE} />
+            </Card>
+            <Card label="User message uploading a large file">
+              <MessageBubble message={{ ...MSG_USER_LARGE_FILE, delivery: { state: "uploading", progress: 42 } }} />
+            </Card>
+            <Card label="User message not sent">
+              <MessageBubble
+                message={{
+                  ...MSG_USER_LARGE_FILE,
+                  delivery: { state: "failed", error: "Upload failed, the connection was lost" },
+                }}
+              />
             </Card>
             <Card label="Assistant message (markdown)">
               <MessageBubble message={MSG_ASSISTANT} />

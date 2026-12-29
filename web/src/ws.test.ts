@@ -2476,3 +2476,57 @@ describe("connectAllSessions: fan-out control", () => {
     expect(opened).toEqual(["dead", "dead"]);
   });
 });
+
+// ===========================================================================
+// Delivery confirmation: a socket can accept a message and die before it
+// arrives. The message must then be sent again, and never vanish silently.
+// ===========================================================================
+describe("unconfirmed user messages", () => {
+  const userSends = (ws: { send: ReturnType<typeof vi.fn> }) =>
+    ws.send.mock.calls.map((c) => JSON.parse(c[0])).filter((m) => m.type === "user_message");
+  const dropAndReconnect = () => {
+    lastWs.onclose?.();
+    vi.advanceTimersByTime(5000);
+    lastWs.onopen?.(new Event("open"));
+  };
+  const start = () => {
+    useStore.getState().setSdkSessions([{ sessionId: "s1", state: "connected", cwd: "/", createdAt: 1 }]);
+    useStore.getState().setCurrentSession("s1");
+    wsModule.connectSession("s1");
+    lastWs.onopen?.(new Event("open"));
+    useStore.getState().appendMessage("s1", { id: "m1", role: "user", content: "hi", timestamp: 1 });
+    wsModule.sendToSession("s1", { type: "user_message", content: "hi", client_msg_id: "m1" });
+  };
+
+  it("resends after a dropped connection, under the same id", () => {
+    start();
+    const first = lastWs;
+    dropAndReconnect();
+    expect(lastWs).not.toBe(first);
+    expect(userSends(lastWs)).toEqual([expect.objectContaining({ content: "hi", client_msg_id: "m1" })]);
+  });
+
+  it("does not resend what the server echoed or has in its history", () => {
+    start();
+    lastWs.onmessage?.({ data: JSON.stringify({ type: "user_message", id: "m1", content: "hi", timestamp: 2 }) });
+    dropAndReconnect();
+    expect(userSends(lastWs)).toEqual([]);
+  });
+
+  it("marks the message as not sent when it never gets through", () => {
+    start();
+    dropAndReconnect();
+    dropAndReconnect();
+    dropAndReconnect();
+    expect(userSends(lastWs)).toEqual([]);
+    expect(useStore.getState().messages.get("s1")![0].delivery?.state).toBe("failed");
+  });
+
+  it("marks a message the server refused", () => {
+    start();
+    lastWs.onmessage?.({ data: JSON.stringify({ type: "error", message: "Attachment rejected: x", client_msg_id: "m1" }) });
+    expect(useStore.getState().messages.get("s1")![0].delivery).toEqual({ state: "failed", error: "Attachment rejected: x" });
+    dropAndReconnect();
+    expect(userSends(lastWs)).toEqual([]);
+  });
+});

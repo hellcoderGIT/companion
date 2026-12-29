@@ -2,6 +2,9 @@
 import { render, screen, fireEvent } from "@testing-library/react";
 import type { ChatMessage, ContentBlock } from "../types.js";
 
+const retryUserMessage = vi.hoisted(() => vi.fn());
+vi.mock("../user-messages.js", () => ({ retryUserMessage }));
+
 // Mock react-markdown to exercise custom component renderers while avoiding ESM/parsing issues.
 // The mock invokes each custom component from the `components` prop so coverage reaches those lines.
 vi.mock("react-markdown", () => ({
@@ -1044,5 +1047,32 @@ describe("MessageBubble - compact density", () => {
       </DensityProvider>,
     );
     expect(await axe(container)).toHaveNoViolations();
+  });
+});
+
+// Sending state of the user's own message (large uploads, lost connections).
+describe("MessageBubble - delivery status", () => {
+  const own = (delivery?: ChatMessage["delivery"]) => makeMessage({ id: "own-1", role: "user", content: "file", delivery });
+
+  it("shows nothing extra once the message is sent", () => {
+    render(<MessageBubble message={own()} />);
+    expect(screen.queryByText(/Uploading|Waiting|Not sent/)).toBeNull();
+  });
+
+  it("shows upload progress and waiting messages", () => {
+    const { rerender } = render(<MessageBubble message={own({ state: "uploading", progress: 42 })} />);
+    expect(screen.getByText("Uploading… 42%")).toBeTruthy();
+    rerender(<MessageBubble message={own({ state: "waiting" })} />);
+    expect(screen.getByText("Waiting to send…")).toBeTruthy();
+  });
+
+  it("says why a message was not sent and retries it", async () => {
+    const { axe } = await import("vitest-axe");
+    render(<MessageBubble message={own({ state: "failed", error: "offline" })} />);
+    expect(screen.getByRole("alert").textContent).toContain("Not sent: offline");
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(retryUserMessage).toHaveBeenCalledWith("own-1");
+    // Only the status line: the mocked Markdown above renders list items without a list.
+    expect(await axe(screen.getByRole("alert"))).toHaveNoViolations();
   });
 });

@@ -5681,3 +5681,24 @@ describe("sendEphemeralToSession", () => {
     expect(healthy.send).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("refused user messages", () => {
+  // The browser retries under the same client_msg_id, so a refusal must name
+  // the message and must not count as "already received".
+  it("names the refused message and accepts a corrected retry with the same id", () => {
+    const browser = makeBrowserSocket("s1");
+    bridge.handleBrowserOpen(browser, "s1");
+    const send = (path: string) => {
+      browser.send.mockClear();
+      bridge.handleBrowserMessage(browser, JSON.stringify({
+        type: "user_message",
+        content: "hi",
+        client_msg_id: "m1",
+        attachments: [{ name: "a", media_type: "b", data: "", size: 1, path }],
+      }));
+      return browser.send.mock.calls.map(([arg]: [string]) => JSON.parse(arg));
+    };
+    expect(send("/etc/passwd")).toEqual([expect.objectContaining({ type: "error", client_msg_id: "m1" })]);
+    expect(send("./.companion-uploads/abcdef12-a")).toContainEqual(expect.objectContaining({ type: "user_message", id: "m1" }));
+  });
+});

@@ -487,12 +487,54 @@ function enqueueOutgoing(sessionId: string, msg: BrowserOutgoingMessage) {
   pendingOutgoingBySession.set(sessionId, queued);
 }
 
+/**
+ * User messages the server has not echoed back yet. A socket can accept a
+ * message and die before it arrives, so these are sent again on the next
+ * connection; the server drops duplicates by client_msg_id.
+ */
+type UserMessage = Extract<BrowserOutgoingMessage, { type: "user_message" }>;
+const unconfirmedBySession = new Map<string, Map<string, { msg: UserMessage; sends: number }>>();
+/** After this many lost sends the message itself is likely what kills the connection. */
+const MAX_USER_MESSAGE_SENDS = 3;
+
+function sendTracked(sessionId: string, ws: WebSocket, msg: BrowserOutgoingMessage) {
+  if (msg.type === "user_message" && msg.client_msg_id) {
+    const unconfirmed = unconfirmedBySession.get(sessionId) ?? new Map();
+    unconfirmedBySession.set(sessionId, unconfirmed);
+    const sends = (unconfirmed.get(msg.client_msg_id)?.sends ?? 0) + 1;
+    unconfirmed.set(msg.client_msg_id, { msg, sends });
+  }
+  ws.send(JSON.stringify(msg));
+}
+
+/** The server has the message: stop tracking it and clear a leftover "not sent" mark. */
+function confirmUserMessage(sessionId: string, id: string | undefined) {
+  if (!id) return;
+  unconfirmedBySession.get(sessionId)?.delete(id);
+  useStore.getState().setMessageDelivery(sessionId, id, undefined);
+}
+
+function failUserMessage(sessionId: string, id: string, error: string) {
+  unconfirmedBySession.get(sessionId)?.delete(id);
+  useStore.getState().setMessageDelivery(sessionId, id, { state: "failed", error });
+}
+
+function resendUnconfirmed(sessionId: string, ws: WebSocket) {
+  for (const [id, { msg, sends }] of [...(unconfirmedBySession.get(sessionId) ?? [])]) {
+    if (sends >= MAX_USER_MESSAGE_SENDS) {
+      failUserMessage(sessionId, id, "The connection dropped every time this message was sent");
+    } else {
+      sendTracked(sessionId, ws, msg);
+    }
+  }
+}
+
 function flushQueuedOutgoing(sessionId: string, ws: WebSocket) {
   const queued = pendingOutgoingBySession.get(sessionId);
   if (!queued?.length || ws.readyState !== WebSocket.OPEN) return;
   pendingOutgoingBySession.delete(sessionId);
   for (const msg of queued) {
-    ws.send(JSON.stringify(msg));
+    sendTracked(sessionId, ws, msg);
   }
 }
 
@@ -1111,6 +1153,7 @@ function handleParsedMessage(
     }
 
     case "user_message": {
+      confirmUserMessage(sessionId, data.id);
       store.appendMessage(sessionId, {
         id: data.id || nextId(),
         role: "user",
@@ -1171,6 +1214,7 @@ function handleParsedMessage(
     }
 
     case "error": {
+      if (data.client_msg_id) failUserMessage(sessionId, data.client_msg_id, data.message);
       store.appendMessage(sessionId, {
         id: nextId(),
         role: "system",
@@ -1296,6 +1340,7 @@ function handleParsedMessage(
       for (let i = 0; i < data.messages.length; i++) {
         const histMsg = data.messages[i];
         if (histMsg.type === "user_message") {
+          confirmUserMessage(sessionId, histMsg.id);
           chatMessages.push({
             id: histMsg.id || nextId(),
             role: "user",
@@ -1538,6 +1583,7 @@ export function connectSession(sessionId: string) {
     // proving the subscription succeeded. handleMessage promotes to "connected".
     const lastSeq = getLastSeq(sessionId);
     ws.send(JSON.stringify({ type: "session_subscribe", last_seq: lastSeq }));
+    resendUnconfirmed(sessionId, ws);
     flushQueuedOutgoing(sessionId, ws);
     // Clear any reconnect timer
     const timer = reconnectTimers.get(sessionId);
@@ -1601,6 +1647,7 @@ export function disconnectSession(sessionId: string) {
   streamingBlocksBySession.delete(sessionId);
   lastSeqBySession.delete(sessionId);
   pendingOutgoingBySession.delete(sessionId);
+  unconfirmedBySession.delete(sessionId);
 }
 
 export function disconnectAll() {
@@ -1652,7 +1699,7 @@ export function sendToSession(sessionId: string, msg: BrowserOutgoingMessage) {
   }
 
   if (ws?.readyState === WebSocket.OPEN) {
-    ws.send(JSON.stringify(outgoing));
+    sendTracked(sessionId, ws, outgoing);
     return;
   }
 

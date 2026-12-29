@@ -1,5 +1,5 @@
 import type { SdkSessionInfo } from "./types.js";
-import type { ContentBlock } from "./types.js";
+import type { ContentBlock, MessageAttachmentData } from "./types.js";
 import type { SessionFileEntry } from "../server/session-files.js";
 import { captureEvent, captureException } from "./analytics.js";
 
@@ -1087,6 +1087,41 @@ export async function fetchSessionFileText(
   const m = /bytes\s+\d+-(\d+)\/(\d+)/.exec(res.headers.get("Content-Range") ?? "");
   const truncated = res.status === 206 && !!m && Number(m[1]) + 1 < Number(m[2]);
   return { text, truncated };
+}
+
+/**
+ * Upload one attachment into the session's working directory. Uses XHR
+ * because fetch cannot report upload progress.
+ */
+export function uploadAttachment(
+  sessionId: string,
+  att: MessageAttachmentData,
+  onProgress: (loadedBytes: number) => void,
+): Promise<{ path: string; size: number }> {
+  return new Promise((resolve, reject) => {
+    const bytes = Uint8Array.from(atob(att.data), (ch) => ch.charCodeAt(0));
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", `${BASE}/sessions/${encodeURIComponent(sessionId)}/uploads?name=${encodeURIComponent(att.name)}`);
+    for (const [key, value] of Object.entries(getAuthHeaders())) xhr.setRequestHeader(key, value);
+    xhr.setRequestHeader("Content-Type", "application/octet-stream");
+    xhr.upload.onprogress = (e) => onProgress(e.loaded);
+    xhr.onload = () => {
+      let body: { path?: string; size?: number; error?: string } = {};
+      try {
+        body = JSON.parse(xhr.responseText);
+      } catch {
+        // Not our JSON, e.g. an error page of a proxy in between.
+      }
+      if (xhr.status === 200 && body.path) {
+        resolve({ path: body.path, size: body.size ?? att.size });
+        return;
+      }
+      handle401(xhr.status);
+      reject(new Error(body.error || `Upload failed (${xhr.status})`));
+    };
+    xhr.onerror = () => reject(new Error("Upload failed, the connection was lost"));
+    xhr.send(bytes);
+  });
 }
 
 export const api = {

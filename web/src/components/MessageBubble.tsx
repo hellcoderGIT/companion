@@ -1,11 +1,12 @@
 import { useState, useMemo, type ComponentProps } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import type { ChatMessage, ContentBlock } from "../types.js";
+import type { ChatMessage, ContentBlock, MessageDelivery } from "../types.js";
 import { ToolBlock, getToolIcon, getToolLabel, getPreview, ToolIcon } from "./ToolBlock.js";
 import { CopyButton } from "./CopyButton.js";
 import { InlineCode } from "./InlineCode.js";
 import { MessageAttachment } from "./AttachmentChip.js";
+import { retryUserMessage } from "../user-messages.js";
 import { childrenToPlainText } from "../utils/children-text.js";
 import { CompactDisclosure, useIsCompact } from "./density.js";
 
@@ -53,6 +54,29 @@ function SystemMessageLine({ message }: { message: ChatMessage }) {
   );
 }
 
+/** Shown under an own message until the server has it: upload progress, or why it was not sent. */
+function DeliveryStatus({ messageId, delivery }: { messageId: string; delivery: MessageDelivery }) {
+  if (delivery.state === "failed") {
+    return (
+      <div role="alert" className="mt-1 flex items-center justify-end gap-2 text-[11px] text-cc-error">
+        <span className="min-w-0 break-words">Not sent{delivery.error ? `: ${delivery.error}` : ""}</span>
+        <button
+          type="button"
+          onClick={() => retryUserMessage(messageId)}
+          className="shrink-0 font-medium underline cursor-pointer"
+        >
+          Retry
+        </button>
+      </div>
+    );
+  }
+  return (
+    <div className="mt-1 text-right text-[11px] text-cc-muted tabular-nums">
+      {delivery.state === "uploading" ? `Uploading… ${delivery.progress}%` : "Waiting to send…"}
+    </div>
+  );
+}
+
 export function MessageBubble({ message }: { message: ChatMessage }) {
   if (message.role === "system") {
     return <SystemMessageLine message={message} />;
@@ -60,25 +84,28 @@ export function MessageBubble({ message }: { message: ChatMessage }) {
 
   if (message.role === "user") {
     return (
-      <div className="flex justify-end animate-[userSlideIn_0.3s_ease-out]">
-        <div className="max-w-[85%] sm:max-w-[80%] px-3.5 sm:px-4 py-2.5 rounded-[16px] rounded-br-[6px] user-bubble-gradient text-cc-fg shadow-[0_1px_3px_rgba(0,0,0,0.04)]">
-          {message.attachments && message.attachments.length > 0 && (
-            <div className="flex gap-2 flex-wrap mb-2">
-              {message.attachments.map((att, i) => (
-                <MessageAttachment
-                  key={i}
-                  name={att.name}
-                  mediaType={att.media_type}
-                  data={att.data}
-                  size={att.size}
-                />
-              ))}
+      <div className="animate-[userSlideIn_0.3s_ease-out]">
+        <div className="flex justify-end">
+          <div className="max-w-[85%] sm:max-w-[80%] px-3.5 sm:px-4 py-2.5 rounded-[16px] rounded-br-[6px] user-bubble-gradient text-cc-fg shadow-[0_1px_3px_rgba(0,0,0,0.04)]">
+            {message.attachments && message.attachments.length > 0 && (
+              <div className="flex gap-2 flex-wrap mb-2">
+                {message.attachments.map((att, i) => (
+                  <MessageAttachment
+                    key={i}
+                    name={att.name}
+                    mediaType={att.media_type}
+                    data={att.data}
+                    size={att.size}
+                  />
+                ))}
+              </div>
+            )}
+            <div className="text-[13px] sm:text-[14px] leading-relaxed break-words">
+              <MarkdownContent text={message.content} />
             </div>
-          )}
-          <div className="text-[13px] sm:text-[14px] leading-relaxed break-words">
-            <MarkdownContent text={message.content} />
           </div>
         </div>
+        {message.delivery && <DeliveryStatus messageId={message.id} delivery={message.delivery} />}
       </div>
     );
   }

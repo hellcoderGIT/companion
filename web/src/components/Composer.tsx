@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect, useCallback, useMemo, type ReactNode } from "react";
 import { useStore } from "../store.js";
-import { createClientMessageId, sendToSession } from "../ws.js";
+import { sendToSession } from "../ws.js";
+import { sendUserMessage } from "../user-messages.js";
 import { CLAUDE_MODES, CODEX_MODES } from "../utils/backends.js";
 import { api, type SavedPrompt } from "../api.js";
 import type { ModeOption } from "../utils/backends.js";
@@ -279,38 +280,14 @@ export function Composer({ sessionId }: { sessionId: string }) {
   function handleSend() {
     const msg = text.trim();
     if (!msg || !isConnected) return;
-    const clientMsgId = createClientMessageId();
 
-    const attachmentPayload = attachments.length > 0
-      ? attachments.map((a) => ({ name: a.name, media_type: a.mediaType, data: a.base64, size: a.size }))
-      : undefined;
-
-    sendToSession(sessionId, {
-      type: "user_message",
-      content: msg,
-      session_id: sessionId,
-      attachments: attachmentPayload,
-      client_msg_id: clientMsgId,
-    });
-
-    const store = useStore.getState();
-    store.appendMessage(sessionId, {
-      id: clientMsgId,
-      role: "user",
-      content: msg,
-      attachments: attachmentPayload,
-      timestamp: Date.now(),
-    });
-
-    // Optimistically show the "Generating" indicator immediately so the user
-    // gets feedback during the wait before the first token/event arrives — the
-    // window where it's otherwise unclear whether the agent is working or died.
-    // Incoming events (result / session_phase / cli_disconnected) reconcile this.
-    store.setSessionStatus(sessionId, "running");
-    store.setLastActivity(sessionId, Date.now());
-    if (!store.streamingStartedAt.has(sessionId)) {
-      store.setStreamingStats(sessionId, { startedAt: Date.now() });
-    }
+    sendUserMessage(
+      sessionId,
+      msg,
+      attachments.length > 0
+        ? attachments.map((a) => ({ name: a.name, media_type: a.mediaType, data: a.base64, size: a.size }))
+        : undefined,
+    );
 
     setText("");
     setAttachments([]);
@@ -614,19 +591,7 @@ export function Composer({ sessionId }: { sessionId: string }) {
                 key={i}
                 onClick={() => {
                   if (!isConnected || isRunning) return;
-                  const clientMsgId = createClientMessageId();
-                  sendToSession(sessionId, {
-                    type: "user_message",
-                    content: suggestion,
-                    session_id: sessionId,
-                    client_msg_id: clientMsgId,
-                  });
-                  useStore.getState().appendMessage(sessionId, {
-                    id: clientMsgId,
-                    role: "user",
-                    content: suggestion,
-                    timestamp: Date.now(),
-                  });
+                  sendUserMessage(sessionId, suggestion);
                   clearPromptSuggestions(sessionId);
                 }}
                 disabled={!isConnected || isRunning}
