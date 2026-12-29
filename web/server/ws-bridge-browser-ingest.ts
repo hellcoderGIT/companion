@@ -1,4 +1,5 @@
-import type { BrowserOutgoingMessage } from "./session-types.js";
+import { isStagedAttachmentPath } from "./attachment-staging.js";
+import type { BrowserOutgoingMessage, MessageAttachmentData } from "./session-types.js";
 import type { Session } from "./ws-bridge-types.js";
 import {
   isDuplicateClientMessage,
@@ -17,7 +18,7 @@ export const MAX_TOTAL_ATTACHMENT_BYTES = Number(process.env.COMPANION_MAX_TOTAL
  * first violation otherwise.
  */
 export function validateAttachments(
-  attachments: { name: string; media_type: string; data: string; size: number }[] | undefined,
+  attachments: MessageAttachmentData[] | undefined,
 ): string | null {
   if (!attachments?.length) return null;
   let total = 0;
@@ -31,6 +32,10 @@ export function validateAttachments(
     total += att.size;
     if (total > MAX_TOTAL_ATTACHMENT_BYTES) {
       return `Total attachment size exceeds the per-message limit (${MAX_TOTAL_ATTACHMENT_BYTES} bytes)`;
+    }
+    if (att.path !== undefined) {
+      if (!isStagedAttachmentPath(att.path)) return `Attachment "${att.name}" has an invalid path`;
+      continue;
     }
     if (typeof att.data !== "string" || att.data.length === 0) {
       return `Attachment "${att.name}" has no data`;

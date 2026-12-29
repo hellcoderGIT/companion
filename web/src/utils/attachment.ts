@@ -21,8 +21,8 @@ export interface Attachment {
 export const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024; // 25 MB
 
 /**
- * Aggregate cap across all attachments in a single message. Keeps WebSocket
- * frames under the default Bun maxPayloadLength even after base64 expansion.
+ * Aggregate cap across all attachments in a single message. What does not fit
+ * into a WebSocket message is uploaded over HTTP first (see user-messages.ts).
  */
 export const MAX_TOTAL_ATTACHMENT_BYTES = 100 * 1024 * 1024; // 100 MB
 

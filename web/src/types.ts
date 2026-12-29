@@ -5,6 +5,7 @@ import type {
   ContentBlock,
   BrowserIncomingMessage,
   BrowserOutgoingMessage,
+  MessageAttachmentData,
   BackendType,
   McpServerDetail,
   RateLimitInfo,
@@ -12,15 +13,22 @@ import type {
   CreationProgressEvent,
 } from "../server/session-types.js";
 
-export type { SessionState, PermissionRequest, AiValidationInfo, ContentBlock, BrowserIncomingMessage, BrowserOutgoingMessage, BackendType, McpServerDetail, McpServerConfig, CreationProgressEvent, RateLimitInfo };
+export type { SessionState, PermissionRequest, AiValidationInfo, ContentBlock, BrowserIncomingMessage, BrowserOutgoingMessage, MessageAttachmentData, BackendType, McpServerDetail, McpServerConfig, CreationProgressEvent, RateLimitInfo };
 export type { SessionPhase } from "../server/session-state-machine.js";
+
+export type MessageDelivery =
+  | { state: "waiting" }
+  | { state: "uploading"; progress: number }
+  | { state: "failed"; error?: string };
 
 export interface ChatMessage {
   id: string;
   role: "user" | "assistant" | "system";
   content: string;
   contentBlocks?: ContentBlock[];
-  attachments?: { name: string; media_type: string; data: string; size: number }[];
+  attachments?: MessageAttachmentData[];
+  /** Only on own messages the server has not confirmed yet; absent = sent normally. */
+  delivery?: MessageDelivery;
   timestamp: number;
   parentToolUseId?: string | null;
   isStreaming?: boolean;

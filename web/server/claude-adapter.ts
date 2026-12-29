@@ -10,8 +10,7 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { mkdirSync, writeFileSync, readFileSync } from "node:fs";
-import { join, basename } from "node:path";
+import { readFileSync } from "node:fs";
 import { log } from "./logger.js";
 import type { ServerWebSocket, Subprocess } from "bun";
 import type { IBackendAdapter } from "./backend-adapter.js";
@@ -43,7 +42,9 @@ import type {
   PermissionRequest,
   McpServerDetail,
   SessionState,
+  MessageAttachmentData,
 } from "./session-types.js";
+import { stageAttachment } from "./attachment-staging.js";
 import type { SocketData } from "./ws-bridge-types.js";
 import type { PendingControlRequest } from "./ws-bridge-types.js";
 import type { RecorderManager } from "./recorder.js";
@@ -1190,7 +1191,7 @@ export class ClaudeAdapter implements IBackendAdapter {
       type: "user_message";
       content: string;
       session_id?: string;
-      attachments?: { name: string; media_type: string; data: string; size: number }[];
+      attachments?: MessageAttachmentData[];
     },
   ): boolean {
     // Dispatch each attachment by media type:
@@ -1210,7 +1211,7 @@ export class ClaudeAdapter implements IBackendAdapter {
       const stagedRefs: string[] = [];
 
       for (const att of msg.attachments) {
-        if (att.media_type.startsWith("image/")) {
+        if (att.media_type.startsWith("image/") && !att.path) {
           blocks.push({
             type: "image",
             source: { type: "base64", media_type: att.media_type, data: att.data },
@@ -1262,7 +1263,8 @@ export class ClaudeAdapter implements IBackendAdapter {
    * Returns the relative path the model should use (e.g.
    * "./.companion-uploads/abc1234-report.csv") or null if staging failed.
    */
-  private stageAttachmentToDisk(att: { name: string; media_type: string; data: string; size: number }): string | null {
+  private stageAttachmentToDisk(att: MessageAttachmentData): string | null {
+    if (att.path) return att.path; // already uploaded over HTTP
     if (!this.sessionCwd) {
       log.warn("claude-adapter", "Cannot stage attachment: session cwd is not known yet", {
         sessionId: this.sessionId,
@@ -1273,21 +1275,14 @@ export class ClaudeAdapter implements IBackendAdapter {
       return null;
     }
     try {
-      const stagingDir = join(this.sessionCwd, ".companion-uploads");
-      mkdirSync(stagingDir, { recursive: true });
-      // Sanitize filename: strip path separators, collapse weird chars
-      const safeName = basename(att.name || "attachment").replace(/[^a-zA-Z0-9._-]/g, "_") || "attachment";
-      const id = randomUUID().slice(0, 8);
-      const finalName = `${id}-${safeName}`;
-      const fullPath = join(stagingDir, finalName);
-      writeFileSync(fullPath, Buffer.from(att.data, "base64"));
+      const path = stageAttachment(this.sessionCwd, att.name, Buffer.from(att.data, "base64"));
       log.info("claude-adapter", "Staged attachment to disk", {
         sessionId: this.sessionId,
         attachmentName: att.name,
         size: att.size,
-        path: fullPath,
+        path,
       });
-      return `./.companion-uploads/${finalName}`;
+      return path;
     } catch (err) {
       log.error("claude-adapter", "Failed to stage attachment", {
         sessionId: this.sessionId,

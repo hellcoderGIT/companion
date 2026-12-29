@@ -10,8 +10,6 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { mkdirSync, writeFileSync } from "node:fs";
-import { join, basename } from "node:path";
 import type { Subprocess } from "bun";
 import type { IBackendAdapter } from "./backend-adapter.js";
 import type {
@@ -22,7 +20,9 @@ import type {
   CLIResultMessage,
   McpServerDetail,
   McpServerConfig,
+  MessageAttachmentData,
 } from "./session-types.js";
+import { stageAttachment } from "./attachment-staging.js";
 import type { RecorderManager } from "./recorder.js";
 import { reportProtocolDrift } from "./protocol-monitor.js";
 import { log } from "./logger.js";
@@ -518,18 +518,12 @@ export class CodexAdapter implements IBackendAdapter {
    * Returns the relative path the model can Read, or null if no cwd or write failed.
    * Mirrors the behavior in claude-adapter.
    */
-  private stageAttachmentToDisk(att: { name: string; media_type: string; data: string; size: number }): string | null {
+  private stageAttachmentToDisk(att: MessageAttachmentData): string | null {
+    if (att.path) return att.path; // already uploaded over HTTP
     const cwd = this.getExecutionCwd();
     if (!cwd) return null;
     try {
-      const stagingDir = join(cwd, ".companion-uploads");
-      mkdirSync(stagingDir, { recursive: true });
-      const safeName = basename(att.name || "attachment").replace(/[^a-zA-Z0-9._-]/g, "_") || "attachment";
-      const id = randomUUID().slice(0, 8);
-      const finalName = `${id}-${safeName}`;
-      const fullPath = join(stagingDir, finalName);
-      writeFileSync(fullPath, Buffer.from(att.data, "base64"));
-      return `./.companion-uploads/${finalName}`;
+      return stageAttachment(cwd, att.name, Buffer.from(att.data, "base64"));
     } catch (err) {
       log.error("codex-adapter", `Failed to stage attachment ${att.name} for session ${this.sessionId}`, { error: String(err) });
       return null;
@@ -1184,7 +1178,7 @@ export class CodexAdapter implements IBackendAdapter {
     msg: {
       type: "user_message";
       content: string;
-      attachments?: { name: string; media_type: string; data: string; size: number }[];
+      attachments?: MessageAttachmentData[];
     },
   ): Promise<void> {
     if (!this.threadId) {
@@ -1199,7 +1193,7 @@ export class CodexAdapter implements IBackendAdapter {
     // data URLs, so PDFs and arbitrary files must be staged on disk.
     if (msg.attachments?.length) {
       for (const att of msg.attachments) {
-        if (att.media_type.startsWith("image/")) {
+        if (att.media_type.startsWith("image/") && !att.path) {
           input.push({
             type: "image",
             url: `data:${att.media_type};base64,${att.data}`,

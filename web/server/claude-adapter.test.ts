@@ -690,6 +690,22 @@ describe("send() — outgoing message translation", () => {
     }
   });
 
+  it("user_message with an uploaded attachment references its path, also for images", () => {
+    // Large files arrive over HTTP beforehand. An image that big must not be
+    // inlined either: there is no data to inline, and the API would refuse it.
+    const a = new ClaudeAdapter("sess-uploaded", { cwd: "/nonexistent" });
+    const sentRaw: string[] = [];
+    a.attachWebSocket({ send: (s: string) => sentRaw.push(s), readyState: 1 } as any);
+    a.send({
+      type: "user_message",
+      content: "Look at this",
+      attachments: [{ name: "big.png", media_type: "image/png", data: "", size: 9e6, path: "./.companion-uploads/abcdef12-big.png" }],
+    });
+    expect(JSON.parse(sentRaw[0].trim()).message.content).toEqual([
+      { type: "text", text: expect.stringContaining("- ./.companion-uploads/abcdef12-big.png") },
+    ]);
+  });
+
   it("permission_response allow → sends correct control_response NDJSON", () => {
     // An "allow" permission response should be translated into a
     // control_response with behavior: "allow" and updatedInput.

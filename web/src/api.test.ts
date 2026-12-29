@@ -9,7 +9,7 @@ vi.mock("./analytics.js", () => ({
   captureException: captureExceptionMock,
 }));
 
-import { api } from "./api.js";
+import { api, uploadAttachment } from "./api.js";
 
 const mockFetch = vi.fn();
 vi.stubGlobal("fetch", mockFetch);
@@ -2475,5 +2475,50 @@ describe("session files", () => {
       expect(url).toBe("/api/sessions/s1/files?path=dir%2Fa%26b.txt");
       expect(opts.method).toBe("DELETE");
     });
+  });
+});
+
+// Large attachments go over XHR, because fetch cannot report upload progress.
+describe("uploadAttachment", () => {
+  class FakeXhr {
+    static last: FakeXhr;
+    upload: { onprogress?: (e: { loaded: number }) => void } = {};
+    onload?: () => void;
+    onerror?: () => void;
+    status = 0;
+    responseText = "";
+    headers: Record<string, string> = {};
+    open = vi.fn();
+    send = vi.fn();
+    setRequestHeader = (k: string, v: string) => { this.headers[k] = v; };
+    constructor() { FakeXhr.last = this; }
+  }
+  const att = { name: "a b.eml", media_type: "message/rfc822", data: btoa("hello"), size: 5 };
+  beforeEach(() => vi.stubGlobal("XMLHttpRequest", FakeXhr));
+
+  it("sends the decoded bytes, reports progress and returns the path", async () => {
+    const onProgress = vi.fn();
+    const result = uploadAttachment("s1", att, onProgress);
+    const xhr = FakeXhr.last;
+    expect(xhr.open).toHaveBeenCalledWith("POST", "/api/sessions/s1/uploads?name=a%20b.eml");
+    expect(xhr.headers["Content-Type"]).toBe("application/octet-stream");
+    expect(new TextDecoder().decode(xhr.send.mock.calls[0][0])).toBe("hello");
+    xhr.upload.onprogress?.({ loaded: 3 });
+    expect(onProgress).toHaveBeenCalledWith(3);
+    xhr.status = 200;
+    xhr.responseText = JSON.stringify({ path: "./p", size: 5 });
+    xhr.onload?.();
+    expect(await result).toEqual({ path: "./p", size: 5 });
+  });
+
+  it("rejects with the server's reason, a proxy's status, or a lost connection", async () => {
+    const run = (finish: (xhr: FakeXhr) => void) => {
+      const p = uploadAttachment("s1", att, () => {});
+      finish(FakeXhr.last);
+      return p;
+    };
+    await expect(run((x) => { x.status = 413; x.responseText = '{"error":"File too big"}'; x.onload?.(); })).rejects.toThrow("File too big");
+    await expect(run((x) => { x.status = 502; x.responseText = "<html>"; x.onload?.(); })).rejects.toThrow("Upload failed (502)");
+    await expect(run((x) => x.onerror?.())).rejects.toThrow("connection was lost");
   });
 });

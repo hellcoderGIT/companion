@@ -386,9 +386,21 @@ export type ContentBlock =
 
 // ─── Browser Message Types (browser <-> bridge) ──────────────────────────────
 
+/** A file attached to a user message. */
+export interface MessageAttachmentData {
+  name: string;
+  media_type: string;
+  /** Base64 content; empty when `path` is set. */
+  data: string;
+  /** Decoded byte size (not base64 length). */
+  size: number;
+  /** Set when the file was uploaded over HTTP beforehand: where it is, relative to the session's cwd. */
+  path?: string;
+}
+
 /** Messages the browser sends to the bridge */
 export type BrowserOutgoingMessage =
-  | { type: "user_message"; content: string; session_id?: string; attachments?: { name: string; media_type: string; data: string; size: number }[]; client_msg_id?: string }
+  | { type: "user_message"; content: string; session_id?: string; attachments?: MessageAttachmentData[]; client_msg_id?: string }
   | { type: "permission_response"; request_id: string; behavior: "allow" | "deny"; updated_input?: Record<string, unknown>; updated_permissions?: PermissionUpdate[]; message?: string; client_msg_id?: string }
   | { type: "session_subscribe"; last_seq: number }
   | { type: "session_ack"; last_seq: number }
@@ -431,10 +443,10 @@ export type BrowserIncomingMessageBase =
   | { type: "tool_use_summary"; summary: string; tool_use_ids: string[] }
   | { type: "status_change"; status: "compacting" | "idle" | "running" | null }
   | { type: "auth_status"; isAuthenticating: boolean; output: string[]; error?: string }
-  | { type: "error"; message: string }
+  | { type: "error"; message: string; /** The user_message this error refused, if any. */ client_msg_id?: string }
   | { type: "cli_disconnected" }
   | { type: "cli_connected" }
-  | { type: "user_message"; content: string; timestamp: number; id?: string; attachments?: { name: string; media_type: string; data: string; size: number }[] }
+  | { type: "user_message"; content: string; timestamp: number; id?: string; attachments?: MessageAttachmentData[] }
   | { type: "message_history"; messages: BrowserIncomingMessage[] }
   | { type: "event_replay"; events: BufferedBrowserEvent[] }
   | { type: "session_name_update"; name: string }

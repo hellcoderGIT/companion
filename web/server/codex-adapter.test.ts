@@ -4562,6 +4562,20 @@ describe("CodexAdapter with ICodexTransport", () => {
     expect(imageInput).toBeTruthy();
   });
 
+  it("references an uploaded attachment by its path instead of inlining it", async () => {
+    // Large files arrive over HTTP beforehand, so the message has no data.
+    const { mock, adapter } = await initAdapter();
+    adapter.sendBrowserMessage({
+      type: "user_message",
+      content: "describe this",
+      attachments: [{ name: "big.png", media_type: "image/png", data: "", size: 9e6, path: "./.companion-uploads/abcdef12-big.png" }],
+    });
+    await new Promise((r) => setTimeout(r, 50));
+    const turnCall = mock.calls.find((c) => c.method === "turn/start");
+    const input = (turnCall!.params as { input: Array<{ type: string; text?: string }> }).input;
+    expect(input).toEqual([{ type: "text", text: expect.stringContaining("- ./.companion-uploads/abcdef12-big.png") }]);
+  });
+
   // ── Recorder wiring ───────────────────────────────────────────────────
 
   it("wires recorder callbacks on transport when provided", async () => {

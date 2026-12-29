@@ -361,7 +361,14 @@ const server = Bun.serve<SocketData>({
     // Hono handles the rest
     return app.fetch(req, server);
   },
+  // Attachments of a new session travel base64-encoded in the create request:
+  // 100 MB of files is more than Bun's default limit of 128 MB.
+  maxRequestBodySize: 160 * 1024 * 1024,
   websocket: {
+    // Bun's default of 16 MB drops the connection on bigger messages. Browsers
+    // upload large files over HTTP (routes/upload-routes.ts); this leaves room
+    // for long pasted text and for tabs that still run an older frontend.
+    maxPayloadLength: 64 * 1024 * 1024,
     idleTimeout: 0,
     sendPings: false, // Disable Bun ping timeout that kills CLI connections (code 1006)
     open(ws: ServerWebSocket<SocketData>) {

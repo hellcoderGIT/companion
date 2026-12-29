@@ -6,6 +6,7 @@ import type {
   PermissionRequest,
   BackendType,
   McpServerConfig,
+  MessageAttachmentData,
 } from "./session-types.js";
 import { isAuthErrorResult } from "./session-types.js";
 import type { SessionStore } from "./session-store.js";
@@ -1224,7 +1225,7 @@ export class WsBridge {
     sessionId: string,
     content: string,
     opts?: {
-      attachments?: { name: string; media_type: string; data: string; size: number }[];
+      attachments?: MessageAttachmentData[];
       /** Browser-generated id so an optimistic local echo dedups against the replayed history entry. */
       clientMsgId?: string;
     },
@@ -1374,6 +1375,24 @@ export class WsBridge {
       return;
     }
 
+    if (msg.type === "user_message") {
+      // Validate attachments before doing any work; reject the whole message
+      // on failure so the user sees a single clear error rather than a
+      // partially-applied turn. This runs before the dedup check, so a refused
+      // message is not remembered and the user can retry it under the same id.
+      const attachmentError = validateAttachments(msg.attachments);
+      if (attachmentError) {
+        log.warn("ws-bridge", "Rejecting user_message with invalid attachments", {
+          sessionId: session.id,
+          error: attachmentError,
+        });
+        if (ws) {
+          this.sendToBrowser(ws, { type: "error", message: `Attachment rejected: ${attachmentError}`, client_msg_id: msg.client_msg_id });
+        }
+        return;
+      }
+    }
+
     // Dedup idempotent messages
     if (deduplicateBrowserMessage(
       msg,
@@ -1425,20 +1444,6 @@ export class WsBridge {
 
     // -- user_message: store in history before delegating to adapter ------
     if (msg.type === "user_message") {
-      // Validate attachments before doing any work; reject the whole message
-      // on failure so the user sees a single clear error rather than a
-      // partially-applied turn.
-      const attachmentError = validateAttachments(msg.attachments);
-      if (attachmentError) {
-        log.warn("ws-bridge", "Rejecting user_message with invalid attachments", {
-          sessionId: session.id,
-          error: attachmentError,
-        });
-        if (ws) {
-          this.sendToBrowser(ws, { type: "error", message: `Attachment rejected: ${attachmentError}` });
-        }
-        return;
-      }
       metricsCollector.recordTurnStarted(session.id);
       const ts = Date.now();
       const userMessage: BrowserIncomingMessage = {

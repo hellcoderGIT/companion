@@ -3,7 +3,7 @@ import type { WsBridge } from "./ws-bridge.js";
 import type { SessionStore } from "./session-store.js";
 import type { WorktreeTracker } from "./worktree-tracker.js";
 import type { AgentExecutor } from "./agent-executor.js";
-import type { BackendType, CreationStepId } from "./session-types.js";
+import type { BackendType, CreationStepId, MessageAttachmentData } from "./session-types.js";
 import { AUTH_EXPIRED_MESSAGE } from "./session-types.js";
 import type { ContainerConfig, ContainerInfo } from "./container-manager.js";
 import { containerManager } from "./container-manager.js";
@@ -119,7 +119,7 @@ export interface CreateSessionRequest {
 
 export interface InitialMessage {
   content: string;
-  attachments?: { name: string; media_type: string; data: string; size: number }[];
+  attachments?: MessageAttachmentData[];
   /** Browser-generated id so an optimistic local echo dedups against the replayed history entry. */
   clientMsgId?: string;
 }
