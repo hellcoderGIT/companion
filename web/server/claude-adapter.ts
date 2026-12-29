@@ -10,8 +10,7 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { mkdirSync, writeFileSync, readFileSync } from "node:fs";
-import { join, basename } from "node:path";
+import { readFileSync } from "node:fs";
 import { log } from "./logger.js";
 import type { ServerWebSocket, Subprocess } from "bun";
 import type { IBackendAdapter } from "./backend-adapter.js";
