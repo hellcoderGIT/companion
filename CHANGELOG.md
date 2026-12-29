@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.132.1](https://github.com/hellcoderGIT/companion/compare/companion-v0.132.0...companion-v0.132.1) (2026-12-29)
+
+
+### Bug Fixes
+
+* **uploads:** stop losing messages with large attachments ([#165](https://github.com/hellcoderGIT/companion/issues/165)) ([880dd01](https://github.com/hellcoderGIT/companion/commit/880dd01fd895cfca34c594b1b481f8d4d40b0898))
+
 ## [0.132.0](https://github.com/hellcoderGIT/companion/compare/companion-v0.131.0...companion-v0.132.0) (2026-12-24)
 
 
